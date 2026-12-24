@@ -24,7 +24,7 @@ jobs:
           pip install -e "packages/peb_core[dev]" -r apps/api/requirements.txt
 
       - name: Run pytest suite
-        run: pytest packages/peb_core/tests -q
+        run: pytest packages/peb_core/tests apps/api/tests -q
 
   frontend-build:
     name: Frontend typecheck & build

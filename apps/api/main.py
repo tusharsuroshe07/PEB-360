@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import os
 import re
+import sqlite3
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from apps.api import db
+from apps.api import auth, db
 
 from peb_core.codes.registry import CodeMetadata, list_codes_by_role
 from peb_core.design.coupled_3d_check import Coupled3DCheckReport, run_coupled_3d_check
@@ -53,10 +54,13 @@ app = FastAPI(
     description="Headless PEB tapered portal frame design API (IS 800:2007 / IS 875 / IS 1893)",
 )
 
+_default_origins = "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:8080,http://localhost:8080"
+_cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", _default_origins).split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
+    allow_origins=_cors_origins,
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -70,6 +74,17 @@ def _safe_filename(name: str, ext: str) -> str:
 db.init_db()
 
 
+class RegisterRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+    full_name: str = Field(default="", max_length=80)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
 class SaveProjectRequest(BaseModel):
     project_id: int | None = None
     name: str = Field(min_length=1, max_length=120)
@@ -80,7 +95,7 @@ class SaveProjectRequest(BaseModel):
 class ReviewRequest(BaseModel):
     action: Literal["APPROVED", "REVISE"]
     note: str = Field(default="", max_length=500)
-    reviewer_name: str = Field(default="Engineer", max_length=80)
+    reviewer_name: str | None = Field(default=None, max_length=80)
 
 
 class ValidateResponse(BaseModel):
@@ -89,13 +104,79 @@ class ValidateResponse(BaseModel):
     errors: list[str]
 
 
+def _client_key(request: Request, email: str) -> str:
+    host = request.client.host if request.client else "unknown"
+    return f"{host}:{auth.normalize_email(email)}"
+
+
+@app.post("/api/v1/auth/register", status_code=status.HTTP_201_CREATED)
+def register(req: RegisterRequest, request: Request, response: Response) -> dict:
+    auth.auth_rate_limiter.check(_client_key(request, req.email))
+    email = auth.validate_email(req.email)
+    auth.validate_password(req.password)
+    pw_hash = auth.hash_password(req.password)
+    try:
+        user = db.create_user(email=email, full_name=req.full_name, password_hash=pw_hash)
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        )
+    # Require explicit login after account creation — do not issue a session cookie here.
+    prev_tok = auth.extract_session_token(request)
+    if prev_tok:
+        db.delete_session(auth.hash_token(prev_tok))
+    auth.clear_session_cookie(response)
+    return {
+        "user": auth.public_user_dict(user),
+        "message": "Account created successfully. Please sign in.",
+    }
+
+
+@app.post("/api/v1/auth/login")
+def login(req: LoginRequest, request: Request, response: Response) -> dict:
+    key = _client_key(request, req.email)
+    auth.auth_rate_limiter.check(key)
+    email = auth.normalize_email(req.email)
+    user = db.get_user_by_email(email)
+    if not user or not auth.verify_password(req.password, user["password_hash"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password.",
+        )
+    auth.auth_rate_limiter.reset(key)
+    # Regenerate session ID on login to prevent session fixation.
+    prev_tok = auth.extract_session_token(request)
+    if prev_tok:
+        db.delete_session(auth.hash_token(prev_tok))
+    db.update_last_login(user["id"])
+    raw_token, token_hash, expires_at = auth.generate_session_token()
+    db.create_session(token_hash=token_hash, user_id=user["id"], expires_at=expires_at)
+    auth.set_session_cookie(response, raw_token)
+    return {"user": auth.public_user_dict(user), "expires_at": expires_at}
+
+
+@app.post("/api/v1/auth/logout")
+def logout(request: Request, response: Response) -> dict:
+    raw_token = auth.extract_session_token(request)
+    if raw_token:
+        db.delete_session(auth.hash_token(raw_token))
+    auth.clear_session_cookie(response)
+    return {"logged_out": True}
+
+
+@app.get("/api/v1/auth/me")
+def get_me(current_user: dict = Depends(auth.get_current_user)) -> dict:
+    return {"user": auth.public_user_dict(current_user)}
+
+
 @app.get("/api/v1/projects")
-def list_projects() -> list[dict]:
-    return db.list_projects()
+def list_projects(current_user: dict = Depends(auth.get_current_user)) -> list[dict]:
+    return db.list_projects(owner_user_id=current_user["id"])
 
 
 @app.post("/api/v1/projects")
-def save_project(req: SaveProjectRequest) -> dict:
+def save_project(req: SaveProjectRequest, current_user: dict = Depends(auth.get_current_user)) -> dict:
     res = analyze_model(req.model, compute_buckling=False)
     total_mt = (res.full_bom.total_steel_kg if res.full_bom else res.bom.total_primary_weight_kg) / 1000.0
     return db.save_project(
@@ -107,33 +188,40 @@ def save_project(req: SaveProjectRequest) -> dict:
         max_dc=res.max_strength_ratio,
         total_steel_mt=round(total_mt, 2),
         model_dict=req.model.model_dump(),
+        owner_user_id=current_user["id"],
         project_id=req.project_id,
     )
 
 
 @app.get("/api/v1/projects/{project_id}")
-def get_project(project_id: int) -> dict:
-    proj = db.get_project_detail(project_id)
+def get_project(project_id: int, current_user: dict = Depends(auth.get_current_user)) -> dict:
+    proj = db.get_project_detail(project_id, owner_user_id=current_user["id"])
     if not proj:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
     return proj
 
 
 @app.delete("/api/v1/projects/{project_id}")
-def delete_project(project_id: int) -> dict:
-    ok = db.delete_project(project_id)
+def delete_project(project_id: int, current_user: dict = Depends(auth.get_current_user)) -> dict:
+    ok = db.delete_project(project_id, owner_user_id=current_user["id"])
     if not ok:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
     return {"deleted": True}
 
 
 @app.post("/api/v1/projects/{project_id}/review")
-def submit_review(project_id: int, req: ReviewRequest) -> dict:
+def submit_review(
+    project_id: int,
+    req: ReviewRequest,
+    current_user: dict = Depends(auth.get_current_user),
+) -> dict:
+    reviewer = (req.reviewer_name or current_user.get("full_name") or current_user["email"]).strip()
     log = db.add_review_log(
         project_id=project_id,
+        owner_user_id=current_user["id"],
         action=req.action,
         note=req.note,
-        reviewer_name=req.reviewer_name,
+        reviewer_name=reviewer,
     )
     if not log:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")

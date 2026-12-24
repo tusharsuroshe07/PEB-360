@@ -11,6 +11,7 @@ import {
   FileText,
   FolderOpen,
   Grid3x3,
+  LogOut,
   Play,
   Receipt,
   Redo2,
@@ -18,9 +19,11 @@ import {
   Sparkles,
   Undo2,
   Upload,
+  User as UserIcon,
   XCircle,
 } from 'lucide-react';
 import { downloadExport, downloadQuotePdfApi, importStaadApi } from './api';
+import { AuthPage } from './components/AuthPage';
 import { InspectorPanel } from './components/InspectorPanel';
 import { Sidebar } from './components/Sidebar';
 import { Viewport3D } from './components/Viewport3D';
@@ -28,7 +31,10 @@ import { useAppStore } from './store';
 
 export default function App() {
   const {
-    init,
+    user,
+    authChecked,
+    checkAuth,
+    logout,
     saveCurrentProject,
     saving,
     toast,
@@ -52,8 +58,8 @@ export default function App() {
   const staadInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    void init();
-  }, [init]);
+    void checkAuth();
+  }, [checkAuth]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -143,6 +149,21 @@ export default function App() {
       setExportMsg(e instanceof Error ? e.message : 'Quote PDF failed');
     }
   };
+
+  if (!authChecked) {
+    return (
+      <div className="h-screen w-screen bg-slate-950 text-slate-300 flex flex-col items-center justify-center gap-3">
+        <div className="px-3 h-9 rounded-lg bg-gradient-to-br from-sky-500 to-blue-700 flex items-center justify-center font-black text-xs text-white shadow">
+          P 360
+        </div>
+        <div className="text-xs text-slate-400">Checking session...</div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthPage />;
+  }
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100">
@@ -323,6 +344,24 @@ export default function App() {
           </button>
           <button onClick={() => fileInputRef.current?.click()} title="Import JSON" className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700">
             <FolderOpen className="w-3.5 h-3.5 text-slate-300" />
+          </button>
+
+          <div className="h-5 w-px bg-slate-700 mx-0.5" />
+
+          <div
+            className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded bg-slate-800/80 border border-slate-700 text-[11px] text-slate-200 max-w-[140px]"
+            title={user.email}
+          >
+            <UserIcon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <span className="truncate">{user.full_name || user.email}</span>
+          </div>
+          <button
+            onClick={() => void logout()}
+            title={`Sign out (${user.email})`}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-slate-800 hover:bg-red-950/70 hover:border-red-700/70 hover:text-red-200 border border-slate-700 text-[11px] text-slate-300 transition"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Logout</span>
           </button>
         </div>
       </header>

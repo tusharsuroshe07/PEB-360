@@ -2,13 +2,19 @@ import { create } from 'zustand';
 import {
   analyzeModelApi,
   fetchCodes,
+  fetchCurrentUserApi,
   fetchPresets,
   listProjectsApi,
+  loginApi,
+  logoutApi,
   optimizeModelApi,
+  registerApi,
   saveProjectApi,
+  setUnauthorizedHandler,
 } from './api';
 import type {
   AnalysisResult,
+  AuthUser,
   CodeMetadata,
   ModalModeResult,
   OptimizationResult,
@@ -19,6 +25,11 @@ import type {
 } from './types';
 
 interface AppState {
+  user: AuthUser | null;
+  authChecked: boolean;
+  authBusy: boolean;
+  authError: string | null;
+  authNotice: string | null;
   codes: CodeMetadata[];
   presets: Record<string, ProjectModel>;
   projects: SavedProjectSummary[];
@@ -45,6 +56,12 @@ interface AppState {
   toast: string | null;
   error: string | null;
 
+  checkAuth: () => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
+  register: (email: string, password: string, fullName: string) => Promise<boolean>;
+  logout: () => Promise<void>;
+  clearAuthError: () => void;
+  clearAuthNotice: () => void;
   init: () => Promise<void>;
   selectPreset: (id: string) => Promise<void>;
   loadProjectModel: (model: ProjectModel) => Promise<void>;
@@ -67,6 +84,11 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
+  user: null,
+  authChecked: false,
+  authBusy: false,
+  authError: null,
+  authNotice: null,
   codes: [],
   presets: {},
   projects: [],
@@ -92,6 +114,84 @@ export const useAppStore = create<AppState>((set, get) => ({
   saving: false,
   toast: null,
   error: null,
+
+  clearAuthError: () => set({ authError: null }),
+  clearAuthNotice: () => set({ authNotice: null }),
+
+  checkAuth: async () => {
+    setUnauthorizedHandler(() => {
+      set({
+        user: null,
+        projects: [],
+        currentProjectId: null,
+        model: null,
+        result: null,
+        optimization: null,
+        authError: 'Your session expired. Please sign in again.',
+      });
+    });
+    try {
+      const user = await fetchCurrentUserApi();
+      set({ user, authChecked: true });
+      if (user) {
+        await get().init();
+      }
+    } catch {
+      set({ user: null, authChecked: true });
+    }
+  },
+
+  login: async (email, password) => {
+    set({ authBusy: true, authError: null, authNotice: null });
+    try {
+      const user = await loginApi(email, password);
+      set({ user, authBusy: false, authError: null, authNotice: null });
+      await get().init();
+    } catch (e) {
+      set({ authBusy: false, authError: e instanceof Error ? e.message : 'Sign in failed.' });
+    }
+  },
+
+  register: async (email, password, fullName) => {
+    set({ authBusy: true, authError: null, authNotice: null });
+    try {
+      await registerApi(email, password, fullName);
+      set({
+        user: null,
+        authBusy: false,
+        authError: null,
+        authNotice: 'Account created successfully. Please sign in with your email and password.',
+      });
+      return true;
+    } catch (e) {
+      set({ authBusy: false, authError: e instanceof Error ? e.message : 'Registration failed.' });
+      return false;
+    }
+  },
+
+  logout: async () => {
+    try {
+      await logoutApi();
+    } catch {
+      // Clear local session state even if network call fails
+    }
+    set({
+      user: null,
+      projects: [],
+      currentProjectId: null,
+      model: null,
+      previousModel: null,
+      historyPast: [],
+      historyFuture: [],
+      result: null,
+      optimization: null,
+      selectedObject: null,
+      activeModalMode: null,
+      toast: null,
+      error: null,
+      authError: null,
+    });
+  },
 
   init: async () => {
     set({ loading: true, error: null });

@@ -773,3 +773,11 @@ export interface ModalAnalysisResult {
 }
 
 export type ViewMode = 'solid' | 'utilization' | 'bmd' | 'sfd' | 'axial' | 'deflection';
+
+export interface AuthUser {
+  id: number;
+  email: string;
+  full_name: string;
+  role: string;
+  created_at: string;
+}

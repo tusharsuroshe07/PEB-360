@@ -1,5 +1,6 @@
 import type {
   AnalysisResult,
+  AuthUser,
   CodeMetadata,
   ColdFormedInput,
   ColdFormedResult,
@@ -18,8 +19,16 @@ import type {
 
 const BASE = '/api/v1';
 
-async function checkRes<T>(res: Response): Promise<T> {
+let unauthorizedHandler: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+  unauthorizedHandler = fn;
+}
+
+async function checkRes<T>(res: Response, suppressUnauthorized = false): Promise<T> {
   if (!res.ok) {
+    if (res.status === 401 && !suppressUnauthorized && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
     let msg = `HTTP ${res.status}`;
     try {
       const body = await res.json();
@@ -33,8 +42,50 @@ async function checkRes<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface AuthResponse {
+  user: AuthUser;
+  expires_at?: string;
+}
+
+export async function fetchCurrentUserApi(): Promise<AuthUser | null> {
+  const res = await fetch(`${BASE}/auth/me`, { credentials: 'same-origin' });
+  if (res.status === 401) return null;
+  const data = await checkRes<AuthResponse>(res, true);
+  return data.user;
+}
+
+export async function loginApi(email: string, password: string): Promise<AuthUser> {
+  const res = await fetch(`${BASE}/auth/login`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const data = await checkRes<AuthResponse>(res, true);
+  return data.user;
+}
+
+export async function registerApi(email: string, password: string, full_name: string): Promise<AuthUser> {
+  const res = await fetch(`${BASE}/auth/register`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, full_name }),
+  });
+  const data = await checkRes<AuthResponse>(res, true);
+  return data.user;
+}
+
+export async function logoutApi(): Promise<void> {
+  const res = await fetch(`${BASE}/auth/logout`, {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+  await checkRes(res, true);
+}
+
 export async function listProjectsApi(): Promise<SavedProjectSummary[]> {
-  const res = await fetch(`${BASE}/projects`);
+  const res = await fetch(`${BASE}/projects`, { credentials: 'same-origin' });
   return checkRes<SavedProjectSummary[]>(res);
 }
 
@@ -46,6 +97,7 @@ export async function saveProjectApi(
 ): Promise<SavedProjectSummary> {
   const res = await fetch(`${BASE}/projects`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, mode, model, project_id: project_id ?? null }),
   });
@@ -53,12 +105,12 @@ export async function saveProjectApi(
 }
 
 export async function getProjectApi(id: number): Promise<SavedProjectDetail> {
-  const res = await fetch(`${BASE}/projects/${id}`);
+  const res = await fetch(`${BASE}/projects/${id}`, { credentials: 'same-origin' });
   return checkRes<SavedProjectDetail>(res);
 }
 
 export async function deleteProjectApi(id: number): Promise<void> {
-  const res = await fetch(`${BASE}/projects/${id}`, { method: 'DELETE' });
+  const res = await fetch(`${BASE}/projects/${id}`, { method: 'DELETE', credentials: 'same-origin' });
   await checkRes(res);
 }
 
@@ -69,6 +121,7 @@ export async function submitReviewApi(
 ): Promise<ReviewLogItem> {
   const res = await fetch(`${BASE}/projects/${projectId}/review`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, note }),
   });
