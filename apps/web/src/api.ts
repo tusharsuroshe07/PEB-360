@@ -1,0 +1,267 @@
+import type {
+  AnalysisResult,
+  CodeMetadata,
+  ColdFormedInput,
+  ColdFormedResult,
+  JoistInput,
+  JoistResult,
+  ModalAnalysisResult,
+  OptimizationResult,
+  PlateNestingResult,
+  ProjectModel,
+  ReviewLogItem,
+  SavedProjectDetail,
+  SavedProjectSummary,
+  ValidationReport,
+  WorkMode,
+} from './types';
+
+const BASE = '/api/v1';
+
+async function checkRes<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      if (body?.detail) msg = String(body.detail);
+    } catch {
+      const text = await res.text();
+      if (text) msg = text;
+    }
+    throw new Error(msg);
+  }
+  return res.json() as Promise<T>;
+}
+
+export async function listProjectsApi(): Promise<SavedProjectSummary[]> {
+  const res = await fetch(`${BASE}/projects`);
+  return checkRes<SavedProjectSummary[]>(res);
+}
+
+export async function saveProjectApi(
+  name: string,
+  mode: WorkMode,
+  model: ProjectModel,
+  project_id?: number | null
+): Promise<SavedProjectSummary> {
+  const res = await fetch(`${BASE}/projects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, mode, model, project_id: project_id ?? null }),
+  });
+  return checkRes<SavedProjectSummary>(res);
+}
+
+export async function getProjectApi(id: number): Promise<SavedProjectDetail> {
+  const res = await fetch(`${BASE}/projects/${id}`);
+  return checkRes<SavedProjectDetail>(res);
+}
+
+export async function deleteProjectApi(id: number): Promise<void> {
+  const res = await fetch(`${BASE}/projects/${id}`, { method: 'DELETE' });
+  await checkRes(res);
+}
+
+export async function submitReviewApi(
+  projectId: number,
+  action: 'APPROVED' | 'REVISE',
+  note: string
+): Promise<ReviewLogItem> {
+  const res = await fetch(`${BASE}/projects/${projectId}/review`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, note }),
+  });
+  return checkRes<ReviewLogItem>(res);
+}
+
+export async function fetchCodes(): Promise<CodeMetadata[]> {
+  const res = await fetch(`${BASE}/codes`);
+  return checkRes<CodeMetadata[]>(res);
+}
+
+export async function checkColdFormedApi(inp: ColdFormedInput): Promise<ColdFormedResult> {
+  const res = await fetch(`${BASE}/design/cold-formed`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(inp),
+  });
+  return checkRes<ColdFormedResult>(res);
+}
+
+export async function checkJoistApi(inp: JoistInput): Promise<JoistResult> {
+  const res = await fetch(`${BASE}/design/joist`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(inp),
+  });
+  return checkRes<JoistResult>(res);
+}
+
+export async function fetchPresets(): Promise<Record<string, ProjectModel>> {
+  const res = await fetch(`${BASE}/presets`);
+  return checkRes<Record<string, ProjectModel>>(res);
+}
+
+export async function analyzeModelApi(model: ProjectModel): Promise<AnalysisResult> {
+  const res = await fetch(`${BASE}/models/analyze`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(model),
+  });
+  return checkRes<AnalysisResult>(res);
+}
+
+export async function optimizeModelApi(model: ProjectModel): Promise<OptimizationResult> {
+  const res = await fetch(`${BASE}/models/optimize?max_iterations=30`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(model),
+  });
+  return checkRes<OptimizationResult>(res);
+}
+
+export async function fetchValidationReportApi(model: ProjectModel): Promise<ValidationReport> {
+  const res = await fetch(`${BASE}/validation/report`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(model),
+  });
+  return checkRes<ValidationReport>(res);
+}
+
+export async function fetchModalAnalysisApi(
+  model: ProjectModel,
+  maxModes = 6
+): Promise<ModalAnalysisResult> {
+  const res = await fetch(`${BASE}/analysis/modal?max_modes=${maxModes}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(model),
+  });
+  return checkRes<ModalAnalysisResult>(res);
+}
+
+export async function fetchPlateNestingApi(
+  model: ProjectModel,
+  stock_width_mm = 2500,
+  stock_length_mm = 12000,
+  kerf_mm = 6
+): Promise<PlateNestingResult> {
+  const res = await fetch(`${BASE}/exports/nesting`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, stock_width_mm, stock_length_mm, kerf_mm }),
+  });
+  return checkRes<PlateNestingResult>(res);
+}
+
+export async function downloadNestingCsvApi(
+  model: ProjectModel,
+  stock_width_mm = 2500,
+  stock_length_mm = 12000,
+  kerf_mm = 6
+): Promise<void> {
+  const res = await fetch(`${BASE}/exports/nesting-csv`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, stock_width_mm, stock_length_mm, kerf_mm }),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  const blob = await res.blob();
+  const disp = res.headers.get('Content-Disposition') || '';
+  const match = disp.match(/filename="([^"]+)"/);
+  const filename = match ? match[1] : 'cut_list.csv';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function downloadQuotePdfApi(
+  model: ProjectModel,
+  snapshot_data_url: string | null,
+  stock_width_mm = 2500,
+  stock_length_mm = 12000
+): Promise<void> {
+  const res = await fetch(`${BASE}/exports/quote-pdf`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, snapshot_data_url, stock_width_mm, stock_length_mm }),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const disp = res.headers.get('Content-Disposition') || '';
+  const match = disp.match(/filename="([^"]+)"/);
+  const filename = match ? match[1] : 'quotation.pdf';
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export interface StaadImportResponse {
+  model: ProjectModel;
+  summary: {
+    job_name: string;
+    unit_system: string;
+    joints_parsed: number;
+    members_parsed: number;
+    frames_detected: number;
+    supports_detected: number;
+    tapered_cards_parsed: number;
+    detected_code: string;
+    base_condition: string;
+    span_m: number;
+    length_m: number;
+    warnings: string[];
+  };
+}
+
+export async function importStaadApi(content: string): Promise<StaadImportResponse> {
+  const res = await fetch(`${BASE}/imports/staad`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  return checkRes<StaadImportResponse>(res);
+}
+
+export async function downloadExport(
+  endpoint: 'bom?fmt=xlsx' | 'bom?fmt=csv' | 'dxf' | 'report' | 'staad' | 'ifc' | 'anchor-plan-dxf' | 'framing-plan-dxf' | 'shop-tickets-dxf' | 'nc1',
+  model: ProjectModel,
+  fallbackFilename: string
+): Promise<void> {
+  const res = await fetch(`${BASE}/exports/${endpoint}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(model),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  const blob = await res.blob();
+  const disp = res.headers.get('Content-Disposition') || '';
+  const match = disp.match(/filename="([^"]+)"/);
+  const filename = match ? match[1] : fallbackFilename;
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

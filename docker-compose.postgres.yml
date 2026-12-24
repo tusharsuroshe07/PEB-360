@@ -1,0 +1,23 @@
+# Optional PostgreSQL production compose override for multi-user PEB 360 hosting
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: peb360-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-peb360}
+      POSTGRES_USER: ${POSTGRES_USER:-peb360}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_prod}
+    volumes:
+      - peb360_pg:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+
+  api:
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-peb360}:${POSTGRES_PASSWORD:-change_me_in_prod}@db:5432/${POSTGRES_DB:-peb360}
+    depends_on:
+      - db
+
+volumes:
+  peb360_pg:
