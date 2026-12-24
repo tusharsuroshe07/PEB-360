@@ -33,6 +33,15 @@
 - Live **BMD**, **SFD**, **Axial**, **Deflection** (animated 60 FPS sway), **D/C Map** across all frames, and animated **Modal Mode Shapes**.
 - 25-step **Undo / Redo** (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`) and clickable analysis notice diagnostics.
 
+### Authentication & Accounts
+- **Email + Password Auth (`apps/api/auth.py`, `AuthPage.tsx`)**: Create Account (`POST /api/v1/auth/register`), explicit Sign In (`POST /api/v1/auth/login` — registration does **not** auto-login), Logout (`POST /api/v1/auth/logout`), and session check (`GET /api/v1/auth/me`).
+- **Security**: Salted `scrypt` password hashing with constant-time verification, opaque server-side sessions (only SHA-256 token hashes stored in SQLite), `HttpOnly; SameSite=Lax` cookie (`peb360_session`), session ID regeneration on login, immediate DB revocation on logout, and sliding-window rate limiting on login/register.
+- **Project Isolation**: Saved projects (`/api/v1/projects*`) require authentication and are scoped strictly by `owner_user_id`.
+- **Optional Environment Variables**:
+  - `COOKIE_SECURE=true` — enable for production HTTPS deployments (defaults to `false` for local HTTP).
+  - `CORS_ORIGINS` — comma-separated allowed origins (defaults to local Vite/Docker origins).
+  - `SESSION_TTL_DAYS` — session lifetime in days (defaults to `7`).
+
 ### Exports & Interoperability
 - **CAD / BIM / CNC**:
   - 4-view GA Elevation DXF (`POST /api/v1/exports/dxf`)
@@ -70,7 +79,8 @@ peb-designer/
 │   │   ├── solver/          # 2D FEA, 3D 7-DOF warping & modal eigenvalue solvers
 │   │   └── validation/      # Analytical structural benchmark suite
 │   └── tests/               # pytest suite (58 tests)
-├── apps/api/                # FastAPI REST API wrapping peb_core
+├── apps/api/                # FastAPI REST API wrapping peb_core (auth, sessions, projects)
+│   └── tests/               # Auth & ownership isolation tests (2 tests)
 ├── apps/web/                # React 18 + TypeScript + Vite + Tailwind + Three.js UI
 ├── Dockerfile.api
 ├── Dockerfile.web
@@ -93,8 +103,8 @@ python -m venv .venv
 pip install -e packages/peb_core -r apps/api/requirements.txt
 pip install pytest
 
-# Run tests (58/58)
-pytest packages/peb_core/tests
+# Run tests (60/60: 58 core + 2 auth API)
+python -m pytest packages/peb_core/tests apps/api/tests
 
 # Start API server (http://127.0.0.1:8000, Swagger docs at /docs)
 uvicorn apps.api.main:app --reload --port 8000
