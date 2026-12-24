@@ -9,7 +9,7 @@
 ## Key Capabilities
 
 ### Structural Analysis & Design
-- **2D Tapered Portal Frame FEA (`frame2d.py`)**: Direct stiffness solver with tapered built-up I-section discretization, iterative P-Δ analysis, linear buckling eigenvalue factor, 3-hinged ridge release (`release_ridge_hinge`), and custom nodal loads.
+- **2D Tapered Portal Frame FEA (`frame2d.py`)**: Direct stiffness solver with tapered built-up I-section discretization, iterative P-Δ analysis, linear buckling eigenvalue factor, 3-hinged ridge release (`release_ridge_hinge`), vertical flexible-base soil springs (`soil_spring_ky_kn_per_m`), and custom nodal loads.
 - **3D 7-DOF Warping Solver (`frame3d_warping.py`)**: Thin-walled open-section torsional warping analysis with coupled 3D member checks (`coupled_3d_check.py`).
 - **Dynamic Modal & Seismic Response (`modal2d.py`)**: Eigenvalue modal frequencies, mode shapes (animated in 3D), mass participation, and IS 1893 SRSS response-spectrum comparison.
 - **6 Building Topologies**: `Gable`, `Mono-Slope`, `Lean-To`, `Multi-Gable` (twin ridge + central pinned valley column), `Saw-Tooth` (northlight glazing + interior columns), and `Curved Arch`.
@@ -31,7 +31,7 @@
 - `Real 3D`, `Cutaway`, and `Steel` render modes with true rectangular rolling-shutter wall cutouts and toggleable gable end walls.
 - Click-to-inspect properties across frames, pedestals, secondary members, bracing, wind columns, and accessories via the **`Show Prop`** toggle.
 - Live **BMD**, **SFD**, **Axial**, **Deflection** (animated 60 FPS sway), **D/C Map** across all frames, and animated **Modal Mode Shapes**.
-- 25-step **Undo / Redo** (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`) and clickable analysis notice diagnostics.
+- 25-step **Undo / Redo** (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`), clickable analysis notice diagnostics, and a **My Projects** slide-over drawer with **`+ New Project`** creation, Update/Save As New, Load, Delete, and Approve/Revise review history.
 
 ### Authentication & Accounts
 - **Email + Password Auth (`apps/api/auth.py`, `AuthPage.tsx`)**: Create Account (`POST /api/v1/auth/register`), explicit Sign In (`POST /api/v1/auth/login` — registration does **not** auto-login), Logout (`POST /api/v1/auth/logout`), and session check (`GET /api/v1/auth/me`).
@@ -78,7 +78,7 @@ peb-designer/
 │   │   ├── outputs/         # DXF, IFC4, DSTV NC1, STAAD, BOM, nesting, Calc & Quote PDF
 │   │   ├── solver/          # 2D FEA, 3D 7-DOF warping & modal eigenvalue solvers
 │   │   └── validation/      # Analytical structural benchmark suite
-│   └── tests/               # pytest suite (58 tests)
+│   └── tests/               # pytest suite (61 tests)
 ├── apps/api/                # FastAPI REST API wrapping peb_core (auth, sessions, projects)
 │   └── tests/               # Auth & ownership isolation tests (2 tests)
 ├── apps/web/                # React 18 + TypeScript + Vite + Tailwind + Three.js UI
@@ -103,7 +103,7 @@ python -m venv .venv
 pip install -e packages/peb_core -r apps/api/requirements.txt
 pip install pytest
 
-# Run tests (60/60: 58 core + 2 auth API)
+# Run tests (63/63: 61 core + 2 auth API)
 python -m pytest packages/peb_core/tests apps/api/tests
 
 # Start API server (http://127.0.0.1:8000, Swagger docs at /docs)
@@ -144,11 +144,10 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build
 ---
 
 ## Current Roadmap / Known Gaps
-- Wire `soil_spring_ky_kn_per_m` (currently in `schema.py`) into the 2D/3D solver stiffness matrix.
 - Cross-check exported `.std` models against commercial STAAD.Pro / SAP2000 runs and document parity deltas.
 - Deepen country-specific `NSCP` / `BNBC` wind & seismic maps and `EC3` National Annex selectors.
 - Expand connection detailing (gusseted bracing, crane-bracket corbel/welds, splice plates, concrete breakout) and piece-marked secondary erection schedules.
-- Visually audit `pdf_report.py` (`CalcReport`) and add automated CI / Playwright checks.
+- Add automated Playwright E2E checks in CI and production PostgreSQL hosting deployment.
 
 ---
 

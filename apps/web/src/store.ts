@@ -4,6 +4,7 @@ import {
   fetchCodes,
   fetchCurrentUserApi,
   fetchPresets,
+  getProjectApi,
   listProjectsApi,
   loginApi,
   logoutApi,
@@ -16,13 +17,28 @@ import type {
   AnalysisResult,
   AuthUser,
   CodeMetadata,
+  LoadCodeId,
   ModalModeResult,
   OptimizationResult,
+  PrimaryCodeId,
   ProjectModel,
   SavedProjectSummary,
   SelectedObjectInfo,
   ViewMode,
 } from './types';
+
+export interface NewProjectInput {
+  name: string;
+  client?: string;
+  location?: string;
+  presetId: string;
+  topology: 'gable' | 'mono_slope' | 'lean_to' | 'multi_gable' | 'saw_tooth' | 'curved_arch';
+  span_m: number;
+  bays: number;
+  bay_spacing_m: number;
+  eave_height_m: number;
+  primary_code: PrimaryCodeId;
+}
 
 interface AppState {
   user: AuthUser | null;
@@ -65,7 +81,11 @@ interface AppState {
   init: () => Promise<void>;
   selectPreset: (id: string) => Promise<void>;
   loadProjectModel: (model: ProjectModel) => Promise<void>;
-  saveCurrentProject: () => Promise<void>;
+  loadSavedProject: (id: number) => Promise<void>;
+  createNewProject: (input: NewProjectInput) => Promise<void>;
+  saveCurrentProject: (nameOverride?: string) => Promise<void>;
+  saveProjectAsNew: (name: string) => Promise<void>;
+  setProjects: (projects: SavedProjectSummary[]) => void;
   updateModel: (updater: (m: ProjectModel) => ProjectModel) => void;
   runAnalyze: () => Promise<void>;
   runOptimize: () => Promise<void>;
@@ -249,14 +269,130 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  saveCurrentProject: async () => {
+  setProjects: (projects) => set({ projects }),
+
+  createNewProject: async (input) => {
+    const { presets, user } = get();
+    const baseKey = presets[input.presetId] ? input.presetId : Object.keys(presets)[0];
+    const base = presets[baseKey];
+    if (!base) throw new Error('No base template available.');
+
+    const next = structuredClone(base);
+    const loadCodeMap: Record<PrimaryCodeId, LoadCodeId> = {
+      IS800: 'IS800',
+      AISC: 'ASCE7',
+      EC3: 'EC3',
+      '3ECP': '3ECP',
+      NSCP: 'NSCP',
+      BNBC: 'BNBC',
+    };
+    const spanMm = Math.max(6000, Math.round(input.span_m * 1000));
+    const bays = Math.max(1, Math.min(20, Math.round(input.bays)));
+    const bayMm = Math.max(3000, Math.round(input.bay_spacing_m * 1000));
+    const eaveMm = Math.max(3000, Math.round(input.eave_height_m * 1000));
+
+    next.meta.name = input.name.trim();
+    next.meta.client = (input.client ?? '').trim();
+    next.meta.location = (input.location ?? '').trim() || next.meta.location;
+    next.meta.engineer = user?.full_name || user?.email || next.meta.engineer;
+    next.meta.primary_code = input.primary_code;
+    next.meta.load_code = loadCodeMap[input.primary_code];
+    next.meta.code_pack = `${input.primary_code} + ${loadCodeMap[input.primary_code]}`;
+
+    next.geometry.building_topology = input.topology;
+    next.geometry.span_mm = spanMm;
+    next.geometry.bay_spacings_mm = Array.from({ length: bays }, () => bayMm);
+    next.geometry.eave_height_left_mm = eaveMm;
+    next.geometry.eave_height_right_mm =
+      input.topology === 'mono_slope' || input.topology === 'lean_to'
+        ? Math.max(3000, Math.round(eaveMm + Math.tan((next.geometry.roof_slope_deg * Math.PI) / 180) * spanMm))
+        : eaveMm;
+    // Clear interior columns if switching to clear-span topology
+    if (input.topology !== 'multi_gable' && input.topology !== 'saw_tooth' && input.presetId !== 'multispan_36x48') {
+      next.geometry.interior_column_positions_mm = [];
+    }
+
+    set({ loading: true, saving: true, error: null, toast: null });
+    try {
+      const result = await analyzeModelApi(next);
+      const saved = await saveProjectApi(next.meta.name, 'build', next, null);
+      const projects = await listProjectsApi();
+      set({
+        model: next,
+        currentProjectId: saved.id,
+        projects,
+        result,
+        optimization: null,
+        previousModel: null,
+        historyPast: [],
+        historyFuture: [],
+        selectedObject: null,
+        activeModalMode: null,
+        selectedCase: result.governing_combo || '1.5(DL+CL+LL)',
+        selectedStationId: result.station_results[0]?.sub_element_id ?? null,
+        loading: false,
+        saving: false,
+        toast: `Created "${saved.name}"`,
+      });
+      setTimeout(() => set({ toast: null }), 2800);
+    } catch (e) {
+      set({
+        error: e instanceof Error ? e.message : 'Failed to create project',
+        loading: false,
+        saving: false,
+      });
+      throw e;
+    }
+  },
+
+  loadSavedProject: async (id) => {
+    set({ loading: true, error: null });
+    try {
+      const detail = await getProjectApi(id);
+      const result = await analyzeModelApi(detail.model);
+      set({
+        model: detail.model,
+        currentProjectId: detail.id,
+        optimization: null,
+        result,
+        selectedCase: result.governing_combo || '1.5(DL+CL+LL)',
+        selectedStationId: result.station_results[0]?.sub_element_id ?? null,
+        loading: false,
+        toast: `Loaded "${detail.name}"`,
+      });
+      setTimeout(() => set({ toast: null }), 2800);
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : 'Failed to load saved project', loading: false });
+      throw e;
+    }
+  },
+
+  saveCurrentProject: async (nameOverride) => {
     const { model, currentProjectId } = get();
     if (!model) return;
+    const name = (nameOverride || model.meta.name).trim() || model.meta.name;
+    const modelToSave = name !== model.meta.name ? { ...model, meta: { ...model.meta, name } } : model;
     set({ saving: true, error: null, toast: null });
     try {
-      const saved = await saveProjectApi(model.meta.name, 'build', model, currentProjectId);
+      const saved = await saveProjectApi(name, 'build', modelToSave, currentProjectId);
       const projects = await listProjectsApi();
-      set({ currentProjectId: saved.id, projects, saving: false, toast: `Saved "${saved.name}"` });
+      set({ model: modelToSave, currentProjectId: saved.id, projects, saving: false, toast: `Saved "${saved.name}"` });
+      setTimeout(() => set({ toast: null }), 2800);
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : 'Save failed', saving: false });
+    }
+  },
+
+  saveProjectAsNew: async (name) => {
+    const { model } = get();
+    if (!model) return;
+    const cleanName = name.trim() || model.meta.name;
+    const modelToSave = cleanName !== model.meta.name ? { ...model, meta: { ...model.meta, name: cleanName } } : model;
+    set({ saving: true, error: null, toast: null });
+    try {
+      const saved = await saveProjectApi(cleanName, 'build', modelToSave, null);
+      const projects = await listProjectsApi();
+      set({ model: modelToSave, currentProjectId: saved.id, projects, saving: false, toast: `Saved new "${saved.name}"` });
       setTimeout(() => set({ toast: null }), 2800);
     } catch (e) {
       set({ error: e instanceof Error ? e.message : 'Save failed', saving: false });

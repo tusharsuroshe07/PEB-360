@@ -442,6 +442,37 @@ export const Sidebar: React.FC = () => {
               <span>3-Hinged Ridge Release (Pin at Ridge)</span>
             </label>
 
+            <label className="flex flex-col gap-0.5 text-[11px]" title="Optional vertical soil spring stiffness at each column base (1 kN/m = 1 N/mm). Leave blank for rigid support.">
+              <span className="text-slate-400">
+                Soil Spring Ky (kN/m, optional)
+                {g.soil_spring_ky_kn_per_m ? (
+                  <span className="ml-1 text-sky-400 font-mono">Active</span>
+                ) : (
+                  <span className="ml-1 text-slate-500">Rigid</span>
+                )}
+              </span>
+              <input
+                type="number"
+                min={100}
+                max={5000000}
+                step={500}
+                placeholder="Rigid (e.g. 25000 for soil)"
+                value={g.soil_spring_ky_kn_per_m ?? ''}
+                onChange={(e) => {
+                  const raw = e.target.value.trim();
+                  const val = raw === '' ? null : Number(raw);
+                  updateModel((m) => ({
+                    ...m,
+                    geometry: {
+                      ...m.geometry,
+                      soil_spring_ky_kn_per_m: val !== null && Number.isFinite(val) ? val : null,
+                    },
+                  }));
+                }}
+                className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-xs font-mono"
+              />
+            </label>
+
             <div className="bg-slate-950/60 border border-slate-800 rounded p-2.5 text-[11px] space-y-1 text-slate-400">
               <div className="flex justify-between">
                 <span>Building Length:</span>

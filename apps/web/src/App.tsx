@@ -7,6 +7,7 @@ import {
   Database,
   Download,
   FileCode2,
+  FilePlus2,
   FileSpreadsheet,
   FileText,
   FolderOpen,
@@ -25,6 +26,7 @@ import {
 import { downloadExport, downloadQuotePdfApi, importStaadApi } from './api';
 import { AuthPage } from './components/AuthPage';
 import { InspectorPanel } from './components/InspectorPanel';
+import { ProjectsDrawer } from './components/ProjectsDrawer';
 import { Sidebar } from './components/Sidebar';
 import { Viewport3D } from './components/Viewport3D';
 import { useAppStore } from './store';
@@ -35,6 +37,7 @@ export default function App() {
     authChecked,
     checkAuth,
     logout,
+    projects,
     saveCurrentProject,
     saving,
     toast,
@@ -53,6 +56,8 @@ export default function App() {
   } = useAppStore();
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [projectsMode, setProjectsMode] = useState<'list' | 'create'>('list');
   const [unitSys, setUnitSys] = useState<'SI' | 'US'>('SI');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const staadInputRef = useRef<HTMLInputElement>(null);
@@ -266,12 +271,41 @@ export default function App() {
           </button>
 
           <button
+            onClick={() => {
+              setProjectsMode('create');
+              setProjectsOpen(true);
+            }}
+            title="Create New Project"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-[11px] font-medium text-sky-300"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">New</span>
+          </button>
+
+          <button
             onClick={() => void saveCurrentProject()}
             disabled={saving || !model}
-            title="Save Project Revision to SQLite"
+            title="Save Project Revision"
             className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] disabled:opacity-40"
           >
-            <Database className="w-3.5 h-3.5 text-sky-400" /> {saving ? '...' : 'Save'}
+            <Save className="w-3.5 h-3.5 text-sky-400" /> {saving ? '...' : 'Save'}
+          </button>
+
+          <button
+            onClick={() => {
+              setProjectsMode('list');
+              setProjectsOpen(true);
+            }}
+            title="Open My Saved Projects & Review History"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200"
+          >
+            <Database className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="hidden lg:inline">Projects</span>
+            {projects.length > 0 && (
+              <span className="px-1 rounded bg-sky-500/20 text-sky-300 font-mono text-[10px]">
+                {projects.length}
+              </span>
+            )}
           </button>
 
           <div className="h-5 w-px bg-slate-700 mx-0.5" />
@@ -380,6 +414,8 @@ export default function App() {
           <InspectorPanel />
         </main>
       </div>
+
+      <ProjectsDrawer open={projectsOpen} initialMode={projectsMode} onClose={() => setProjectsOpen(false)} />
     </div>
   );
 }

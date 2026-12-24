@@ -61,6 +61,9 @@ def analyze_model(
     min_alpha_cr: float | None = None
     max_p_delta_amp = 1.0
 
+    # Optional vertical soil spring stiffness at supports (1 kN/m == 1 N/mm)
+    soil_ky_n_mm = getattr(model.geometry, "soil_spring_ky_kn_per_m", None)
+
     # Solve primary cases (skipped in fast_mode during optimization trials)
     if not fast_mode:
         for pname, pset in primary_loads.items():
@@ -71,6 +74,7 @@ def analyze_model(
                 nodal_loads=pset.nodal_loads,
                 pinned_member_ids=pinned_ids,
                 enable_p_delta=False,
+                soil_spring_ky_n_per_mm=soil_ky_n_mm,
             )
             load_case_results.append(
                 LoadCaseResult(
@@ -121,6 +125,7 @@ def analyze_model(
             pinned_member_ids=pinned_ids,
             enable_p_delta=(model.enable_p_delta and is_uls and not fast_mode),
             compute_buckling_factor=do_buck,
+            soil_spring_ky_n_per_mm=soil_ky_n_mm,
         )
 
         if sol.elastic_critical_factor is not None:
@@ -304,6 +309,17 @@ def analyze_model(
         solver_warnings.append(
             f"Sway-sensitive frame: elastic critical factor alpha_cr={min_alpha_cr:.2f} < 10 (P-Delta active)."
         )
+
+    if soil_ky_n_mm is not None and soil_ky_n_mm > 0.0:
+        max_settle_mm = 0.0
+        support_ids = [n.id for n in frame.nodes if n.support != "none"]
+        for lcr in sls_results:
+            for sid in support_ids:
+                max_settle_mm = max(max_settle_mm, abs(lcr.nodal_displacements[sid][1]))
+        if max_settle_mm > 25.0:
+            solver_warnings.append(
+                f"Flexible base settlement: max SLS vertical support displacement {max_settle_mm:.1f} mm > 25 mm (soil spring Ky={soil_ky_n_mm:,.0f} kN/m)."
+            )
 
     bom = compute_bom(model, frame)
     conn_res = None

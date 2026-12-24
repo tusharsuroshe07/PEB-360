@@ -1,0 +1,622 @@
+import React, { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  ClipboardCheck,
+  Database,
+  FilePlus2,
+  FolderOpen,
+  History,
+  Plus,
+  RefreshCw,
+  Save,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { deleteProjectApi, getProjectApi, listProjectsApi, submitReviewApi } from '../api';
+import { useAppStore } from '../store';
+import type { PrimaryCodeId, ReviewLogItem, SavedProjectSummary } from '../types';
+
+interface Props {
+  open: boolean;
+  initialMode?: 'list' | 'create';
+  onClose: () => void;
+}
+
+const TOPOLOGIES: Array<{ id: 'gable' | 'mono_slope' | 'lean_to' | 'multi_gable' | 'saw_tooth' | 'curved_arch'; label: string }> = [
+  { id: 'gable', label: 'Gable' },
+  { id: 'mono_slope', label: 'Mono-Slope' },
+  { id: 'lean_to', label: 'Lean-To' },
+  { id: 'multi_gable', label: 'Multi-Gable' },
+  { id: 'saw_tooth', label: 'Saw-Tooth' },
+  { id: 'curved_arch', label: 'Curved Arch' },
+];
+
+const PRIMARY_CODES: PrimaryCodeId[] = ['IS800', 'AISC', 'EC3', '3ECP', 'NSCP', 'BNBC'];
+
+const statusStyle = (status: string): string => {
+  if (status === 'APPROVED' || status === 'PASS') {
+    return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35';
+  }
+  if (status === 'REVISE') {
+    return 'bg-amber-500/15 text-amber-300 border border-amber-500/35';
+  }
+  if (status === 'FAIL') {
+    return 'bg-red-500/15 text-red-300 border border-red-500/35';
+  }
+  return 'bg-slate-700/60 text-slate-300 border border-slate-600';
+};
+
+export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', onClose }) => {
+  const {
+    user,
+    model,
+    presets,
+    projects,
+    currentProjectId,
+    saving,
+    saveCurrentProject,
+    saveProjectAsNew,
+    createNewProject,
+    loadSavedProject,
+    setProjects,
+  } = useAppStore();
+
+  const [creating, setCreating] = useState(initialMode === 'create');
+  const [newName, setNewName] = useState('');
+  const [newClient, setNewClient] = useState('');
+  const [newLocation, setNewLocation] = useState('');
+  const [newPresetId, setNewPresetId] = useState('warehouse_24x45');
+  const [newTopology, setNewTopology] = useState<'gable' | 'mono_slope' | 'lean_to' | 'multi_gable' | 'saw_tooth' | 'curved_arch'>('gable');
+  const [newSpanM, setNewSpanM] = useState(20);
+  const [newBays, setNewBays] = useState(5);
+  const [newBaySpacingM, setNewBaySpacingM] = useState(7.5);
+  const [newEaveM, setNewEaveM] = useState(8);
+  const [newCode, setNewCode] = useState<PrimaryCodeId>('IS800');
+
+  const [saveName, setSaveName] = useState('');
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [reviewOpenId, setReviewOpenId] = useState<number | null>(null);
+  const [reviewLogs, setReviewLogs] = useState<Record<number, ReviewLogItem[]>>({});
+  const [reviewNote, setReviewNote] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setCreating(initialMode === 'create');
+      if (model) setSaveName(model.meta.name);
+      setErr(null);
+      setConfirmDeleteId(null);
+      void refresh();
+    }
+  }, [open, initialMode, model?.meta.name]);
+
+  if (!open) return null;
+
+  const presetKeys = Object.keys(presets);
+
+  const applyTemplateDefaults = (pid: string) => {
+    setNewPresetId(pid);
+    const p = presets[pid];
+    if (!p) return;
+    setNewSpanM(Number((p.geometry.span_mm / 1000).toFixed(1)));
+    setNewBays(p.geometry.bay_spacings_mm.length);
+    setNewBaySpacingM(Number(((p.geometry.bay_spacings_mm[0] ?? 7500) / 1000).toFixed(1)));
+    setNewEaveM(Number((p.geometry.eave_height_left_mm / 1000).toFixed(1)));
+    setNewTopology(p.geometry.building_topology ?? 'gable');
+    setNewCode(p.meta.primary_code);
+  };
+
+  const refresh = async () => {
+    setRefreshing(true);
+    setErr(null);
+    try {
+      const list = await listProjectsApi();
+      setProjects(list);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to load projects.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newName.trim();
+    if (!cleanName) {
+      setErr('Please enter a project name.');
+      return;
+    }
+    if (newSpanM < 6 || newBays < 1 || newBaySpacingM < 3 || newEaveM < 3) {
+      setErr('Check dimensions: Span >= 6 m, Bays >= 1, Bay spacing >= 3 m, Eave height >= 3 m.');
+      return;
+    }
+    setErr(null);
+    try {
+      await createNewProject({
+        name: cleanName,
+        client: newClient,
+        location: newLocation,
+        presetId: newPresetId,
+        topology: newTopology,
+        span_m: newSpanM,
+        bays: newBays,
+        bay_spacing_m: newBaySpacingM,
+        eave_height_m: newEaveM,
+        primary_code: newCode,
+      });
+      setNewName('');
+      setNewClient('');
+      setNewLocation('');
+      setCreating(false);
+      onClose();
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Failed to create project.');
+    }
+  };
+
+  const handleLoad = async (p: SavedProjectSummary) => {
+    setBusyId(p.id);
+    setErr(null);
+    try {
+      await loadSavedProject(p.id);
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to load project.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    setBusyId(id);
+    setErr(null);
+    try {
+      await deleteProjectApi(id);
+      const list = await listProjectsApi();
+      setProjects(list);
+      setConfirmDeleteId(null);
+      if (reviewOpenId === id) setReviewOpenId(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to delete project.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const toggleReview = async (id: number) => {
+    if (reviewOpenId === id) {
+      setReviewOpenId(null);
+      return;
+    }
+    setReviewOpenId(id);
+    setReviewNote('');
+    setErr(null);
+    try {
+      const detail = await getProjectApi(id);
+      setReviewLogs((prev) => ({ ...prev, [id]: detail.review_logs || [] }));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to load review log.');
+    }
+  };
+
+  const handleReview = async (id: number, action: 'APPROVED' | 'REVISE') => {
+    setBusyId(id);
+    setErr(null);
+    try {
+      const entry = await submitReviewApi(id, action, reviewNote.trim());
+      setReviewLogs((prev) => ({ ...prev, [id]: [entry, ...(prev[id] || [])] }));
+      setReviewNote('');
+      const list = await listProjectsApi();
+      setProjects(list);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to submit review.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const fmtDate = (iso: string) => {
+    try {
+      return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    } catch {
+      return iso;
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <div className="fixed inset-0 bg-slate-950/65 backdrop-blur-[1px]" onClick={onClose} />
+      <aside className="relative z-10 w-full max-w-md h-full bg-slate-900 border-l border-slate-700 shadow-2xl flex flex-col">
+        {/* Drawer Header */}
+        <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Database className="w-4 h-4 text-sky-400 shrink-0" />
+            <div className="min-w-0">
+              <h2 className="text-sm font-bold text-white leading-tight">
+                {creating ? 'Create New Project' : 'My Projects'}
+              </h2>
+              <p className="text-[10px] text-slate-400 truncate">
+                {user?.full_name || user?.email} · {projects.length} saved
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={() => {
+                setCreating((v) => !v);
+                setErr(null);
+              }}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border transition ${
+                creating
+                  ? 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
+                  : 'bg-sky-500 border-sky-400 text-slate-950 hover:bg-sky-400'
+              }`}
+            >
+              {creating ? (
+                'Back to List'
+              ) : (
+                <>
+                  <Plus className="w-3.5 h-3.5" /> New Project
+                </>
+              )}
+            </button>
+            {!creating && (
+              <button
+                onClick={() => void refresh()}
+                disabled={refreshing}
+                title="Refresh list"
+                className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              title="Close"
+              className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {err && (
+          <div className="mx-4 mt-3 text-xs text-red-200 bg-red-950/70 border border-red-800 rounded px-3 py-2">
+            {err}
+          </div>
+        )}
+
+        {/* Create New Project Form */}
+        {creating ? (
+          <form onSubmit={handleCreate} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">Project Name *</label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="e.g. Pune Cold Storage 20x40m"
+                className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Client (optional)</label>
+                <input
+                  type="text"
+                  value={newClient}
+                  onChange={(e) => setNewClient(e.target.value)}
+                  placeholder="Client name"
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Location (optional)</label>
+                <input
+                  type="text"
+                  value={newLocation}
+                  onChange={(e) => setNewLocation(e.target.value)}
+                  placeholder="City / Site"
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-slate-300 mb-1">Starting Template</label>
+              <select
+                value={newPresetId}
+                onChange={(e) => applyTemplateDefaults(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+              >
+                {presetKeys.map((k) => (
+                  <option key={k} value={k}>
+                    {presets[k]?.meta.name || k}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Building Topology</label>
+                <select
+                  value={newTopology}
+                  onChange={(e) => setNewTopology(e.target.value as typeof newTopology)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                >
+                  {TOPOLOGIES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Primary Design Code</label>
+                <select
+                  value={newCode}
+                  onChange={(e) => setNewCode(e.target.value as PrimaryCodeId)}
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                >
+                  {PRIMARY_CODES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Span (m)</label>
+                <input
+                  type="number"
+                  min={6}
+                  max={80}
+                  step={0.5}
+                  value={newSpanM}
+                  onChange={(e) => setNewSpanM(Number(e.target.value))}
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Eave Height (m)</label>
+                <input
+                  type="number"
+                  min={3}
+                  max={25}
+                  step={0.5}
+                  value={newEaveM}
+                  onChange={(e) => setNewEaveM(Number(e.target.value))}
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">No. of Bays</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  step={1}
+                  value={newBays}
+                  onChange={(e) => setNewBays(Number(e.target.value))}
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Bay Spacing (m)</label>
+                <input
+                  type="number"
+                  min={3}
+                  max={12}
+                  step={0.5}
+                  value={newBaySpacingM}
+                  onChange={(e) => setNewBaySpacingM(Number(e.target.value))}
+                  className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+            </div>
+
+            <div className="bg-slate-950/70 border border-slate-800 rounded px-3 py-2 text-[11px] text-slate-400 flex justify-between">
+              <span>Building Length:</span>
+              <span className="font-mono text-slate-200">{(newBays * newBaySpacingM).toFixed(1)} m ({newBays} bays)</span>
+            </div>
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="w-full py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs inline-flex items-center justify-center gap-1.5 shadow"
+            >
+              <FilePlus2 className="w-4 h-4" />
+              {saving ? 'Creating & Analyzing...' : 'Create & Open Project'}
+            </button>
+          </form>
+        ) : (
+          <>
+            {/* Save Bar */}
+            {model && (
+              <div className="px-4 py-3 bg-slate-950/60 border-b border-slate-800 space-y-2">
+                <label className="block text-[10px] uppercase tracking-wider font-semibold text-slate-400">
+                  Save Current Workbench Model
+                </label>
+                <input
+                  type="text"
+                  value={saveName}
+                  onChange={(e) => setSaveName(e.target.value)}
+                  placeholder="Project name"
+                  className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => void saveCurrentProject(saveName.trim() || undefined)}
+                    disabled={saving}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {currentProjectId ? 'Update Active' : 'Save Project'}
+                  </button>
+                  <button
+                    onClick={() => void saveProjectAsNew(saveName.trim() || model.meta.name)}
+                    disabled={saving}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium text-xs disabled:opacity-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Save As New
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Saved Projects List */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {projects.length === 0 ? (
+                <div className="text-center py-8 px-4 border border-dashed border-slate-800 rounded-lg text-slate-400 text-xs space-y-3">
+                  <div>No saved projects yet for this account.</div>
+                  <button
+                    onClick={() => setCreating(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Create Your First Project
+                  </button>
+                </div>
+              ) : (
+                projects.map((p) => {
+                  const isActive = p.id === currentProjectId;
+                  const isBusy = busyId === p.id;
+                  const logs = reviewLogs[p.id] || [];
+                  return (
+                    <div
+                      key={p.id}
+                      className={`rounded-lg border p-3 transition ${
+                        isActive
+                          ? 'bg-sky-950/30 border-sky-500/60'
+                          : 'bg-slate-950/60 border-slate-800 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold text-white truncate">{p.name}</span>
+                            {isActive && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-semibold">
+                                ACTIVE
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                            {p.primary_code}/{p.load_code} · D/C {p.max_dc.toFixed(3)} · {p.total_steel_mt.toFixed(2)} MT
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">Updated {fmtDate(p.updated_at)}</div>
+                        </div>
+                        <span className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded ${statusStyle(p.status)}`}>
+                          {p.status}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 mt-2.5 pt-2 border-t border-slate-800/80">
+                        <button
+                          onClick={() => void handleLoad(p)}
+                          disabled={isBusy}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-[11px] font-medium disabled:opacity-40"
+                        >
+                          <FolderOpen className="w-3 h-3" /> Load
+                        </button>
+                        <button
+                          onClick={() => void toggleReview(p.id)}
+                          disabled={isBusy}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] disabled:opacity-40"
+                        >
+                          <ClipboardCheck className="w-3 h-3 text-emerald-400" /> Review
+                        </button>
+                        <div className="flex-1" />
+                        {confirmDeleteId === p.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={() => void handleDelete(p.id)}
+                              disabled={isBusy}
+                              className="px-2 py-1 rounded bg-red-600 hover:bg-red-500 text-white text-[10px] font-semibold disabled:opacity-40"
+                            >
+                              Confirm
+                            </button>
+                            <button
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-1.5 py-1 rounded bg-slate-800 text-slate-300 text-[10px]"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setConfirmDeleteId(p.id)}
+                            disabled={isBusy}
+                            title="Delete project"
+                            className="p-1 rounded bg-slate-800/80 hover:bg-red-950/70 hover:text-red-300 border border-slate-700 text-slate-400 disabled:opacity-40"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+
+                      {reviewOpenId === p.id && (
+                        <div className="mt-2.5 pt-2.5 border-t border-slate-800 space-y-2">
+                          <input
+                            type="text"
+                            value={reviewNote}
+                            onChange={(e) => setReviewNote(e.target.value)}
+                            placeholder="Add review note (optional)..."
+                            className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-slate-100 focus:outline-none focus:border-sky-500"
+                          />
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => void handleReview(p.id, 'APPROVED')}
+                              disabled={isBusy}
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-[11px] font-semibold disabled:opacity-40"
+                            >
+                              <CheckCircle2 className="w-3 h-3" /> Approve
+                            </button>
+                            <button
+                              onClick={() => void handleReview(p.id, 'REVISE')}
+                              disabled={isBusy}
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 rounded bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 text-[11px] font-semibold disabled:opacity-40"
+                            >
+                              <XCircle className="w-3 h-3" /> Request Revision
+                            </button>
+                          </div>
+                          {logs.length > 0 && (
+                            <div className="space-y-1 max-h-36 overflow-y-auto pt-1">
+                              <div className="flex items-center gap-1 text-[9px] uppercase tracking-wider text-slate-500 font-semibold">
+                                <History className="w-2.5 h-2.5" /> Approval History
+                              </div>
+                              {logs.map((l) => (
+                                <div key={l.id} className="bg-slate-900/80 border border-slate-800 rounded px-2 py-1 text-[10px]">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className={l.action === 'APPROVED' ? 'text-emerald-300 font-semibold' : 'text-amber-300 font-semibold'}>
+                                      {l.action}
+                                    </span>
+                                    <span className="text-slate-500">{l.reviewer_name}</span>
+                                  </div>
+                                  {l.note && <div className="text-slate-300 mt-0.5">{l.note}</div>}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </>
+        )}
+      </aside>
+    </div>
+  );
+};

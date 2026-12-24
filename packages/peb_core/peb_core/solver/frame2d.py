@@ -138,11 +138,13 @@ def solve_frame_2d(
     max_p_delta_iter: int = 12,
     p_delta_tol: float = 1e-4,
     compute_buckling_factor: bool = False,
+    soil_spring_ky_n_per_mm: float | None = None,
 ) -> Frame2DSolveOutput:
-    """Solve a 2D elastic frame with optional iterative P-Delta and buckling check."""
+    """Solve a 2D elastic frame with optional iterative P-Delta, buckling & vertical soil springs."""
     element_loads = element_loads or {}
     nodal_loads = nodal_loads or {}
     pinned_member_ids = pinned_member_ids or set()
+    ky = float(soil_spring_ky_n_per_mm) if (soil_spring_ky_n_per_mm is not None and soil_spring_ky_n_per_mm > 0.0) else None
 
     # For multi-element pinned columns/members, release moment only at member start/end nodes
     # by tracking member-end releases cleanly via internal hinge condensation on end sub-elements.
@@ -187,12 +189,21 @@ def solve_frame_2d(
     ndof = 3 * len(frame.nodes)
 
     fixed_dofs: list[int] = []
+    spring_y_dofs: list[int] = []
     for n in frame.nodes:
         i = node_idx[n.id] * 3
         if n.support == "pinned":
-            fixed_dofs.extend([i, i + 1])
+            fixed_dofs.append(i)
+            if ky is not None:
+                spring_y_dofs.append(i + 1)
+            else:
+                fixed_dofs.append(i + 1)
         elif n.support == "fixed":
-            fixed_dofs.extend([i, i + 1, i + 2])
+            fixed_dofs.extend([i, i + 2])
+            if ky is not None:
+                spring_y_dofs.append(i + 1)
+            else:
+                fixed_dofs.append(i + 1)
     free_dofs = [d for d in range(ndof) if d not in fixed_dofs]
 
     # Precompute elastic element matrices & equivalent loads
@@ -229,6 +240,10 @@ def solve_frame_2d(
             (k_tot_c, _), _ = condense_element(k_el + kg_loc, f_eq, rel[0], rel[1])
             k_e_total[np.ix_(dofs, dofs)] += t.T @ k_e_c @ t
             k_g_total[np.ix_(dofs, dofs)] += t.T @ (k_tot_c - k_e_c) @ t
+
+        if ky is not None:
+            for d_y in spring_y_dofs:
+                k_e_total[d_y, d_y] += ky
 
         k_sys = k_e_total + k_g_total
         active_free = [d for d in free_dofs if abs(k_sys[d, d]) > 1e-12]
@@ -340,6 +355,11 @@ def solve_frame_2d(
         r_vec = (k_e_total + k_g_sum) @ u - f_global
     else:
         r_vec = k_e_total @ u - f_global
+
+    # Recover elastic soil-spring vertical reactions (R_y = -k_y * u_y; upward positive for settlement u_y < 0).
+    if ky is not None:
+        for d_y in spring_y_dofs:
+            r_vec[d_y] = -ky * u[d_y]
 
     nodal_displacements = {
         n.id: [float(u[node_idx[n.id] * 3]), float(u[node_idx[n.id] * 3 + 1]), float(u[node_idx[n.id] * 3 + 2])]
