@@ -38,6 +38,8 @@ export default function App() {
     checkAuth,
     logout,
     projects,
+    isDirty,
+    viewResetCounter,
     saveCurrentProject,
     saving,
     toast,
@@ -65,6 +67,12 @@ export default function App() {
   useEffect(() => {
     void checkAuth();
   }, [checkAuth]);
+
+  useEffect(() => {
+    setUnitSys('SI');
+    setExportOpen(false);
+    setExportMsg(null);
+  }, [viewResetCounter]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -285,10 +293,15 @@ export default function App() {
           <button
             onClick={() => void saveCurrentProject()}
             disabled={saving || !model}
-            title="Save Project Revision"
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] disabled:opacity-40"
+            title={isDirty ? 'Unsaved changes — click to save' : 'Save Project Revision'}
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded border text-[11px] disabled:opacity-40 ${
+              isDirty
+                ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/50 text-amber-200'
+                : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+            }`}
           >
-            <Save className="w-3.5 h-3.5 text-sky-400" /> {saving ? '...' : 'Save'}
+            <Save className={`w-3.5 h-3.5 ${isDirty ? 'text-amber-400' : 'text-sky-400'}`} />
+            {saving ? '...' : isDirty ? 'Save*' : 'Save'}
           </button>
 
           <button
@@ -406,12 +419,12 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Split Layout */}
+      {/* Main Split Layout — key={viewResetCounter} resets all individual sub-views & cached tab results on project switch */}
       <div className="flex-1 flex overflow-hidden">
-        <Sidebar />
+        <Sidebar key={`sb-${viewResetCounter}`} />
         <main className="flex-1 flex flex-col overflow-hidden">
           <Viewport3D />
-          <InspectorPanel />
+          <InspectorPanel key={`ip-${viewResetCounter}`} />
         </main>
       </div>
 

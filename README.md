@@ -20,7 +20,7 @@
 - **Analytical Validation Suite (`validation/benchmarks.py`)**: 11/11 internal structural mechanics benchmarks verified automatically.
 
 ### Warehouse Systems, Optimization & Costing
-- **Connections (`connections/designer.py`)**: Bolted end-plate knee/ridge connections, pinned/fixed base plates, anchor rods, and stiffeners.
+- **Connections (`connections/designer.py`)**: Bolted extended end-plate knee/splice/ridge connections (with thickness-dependent T-stub prying & plate bearing/tear-out), pinned/fixed base plates & anchor rods (with ACI 318-19 / EN 1992-4 concrete tension breakout & shear pryout), X-bracing gusset plates (`J_GUSSET`, Whitmore width & rupture), and optional crane runway corbel brackets (`J_CRANE_BRACKET`).
 - **Lateral System (`lateral/bracing_endwall.py`)**: Roof & wall X-bracing rods, eave struts, and end-wall wind columns.
 - **Foundations (`civil/foundations.py`)**: Isolated pad footing & pedestal sizing, soil bearing / uplift / overturning checks, concrete & rebar quantities.
 - **Accessories (`modules/accessories.py`)**: Rolling shutter framed openings (with cladding deduction), ridge monitor ventilator, canopy, mezzanine, and EOT crane runway.
@@ -31,7 +31,7 @@
 - `Real 3D`, `Cutaway`, and `Steel` render modes with true rectangular rolling-shutter wall cutouts and toggleable gable end walls.
 - Click-to-inspect properties across frames, pedestals, secondary members, bracing, wind columns, and accessories via the **`Show Prop`** toggle.
 - Live **BMD**, **SFD**, **Axial**, **Deflection** (animated 60 FPS sway), **D/C Map** across all frames, and animated **Modal Mode Shapes**.
-- 25-step **Undo / Redo** (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`), clickable analysis notice diagnostics, and a **My Projects** slide-over drawer with **`+ New Project`** creation, Update/Save As New, Load, Delete, and Approve/Revise review history.
+- 25-step **Undo / Redo** (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`), clickable analysis notice diagnostics, 1-click **My Saved Projects** switcher (with unsaved-change `Save*` / `Save & Switch` protection and clean default view reset on project switch), and a **My Projects** drawer with **`+ New Project`**, Search, Duplicate, Update/Save As New, Open, Delete, and Approve/Revise review history.
 
 ### Authentication & Accounts
 - **Email + Password Auth (`apps/api/auth.py`, `AuthPage.tsx`)**: Create Account (`POST /api/v1/auth/register`), explicit Sign In (`POST /api/v1/auth/login` — registration does **not** auto-login), Logout (`POST /api/v1/auth/logout`), and session check (`GET /api/v1/auth/me`).
@@ -78,7 +78,7 @@ peb-designer/
 │   │   ├── outputs/         # DXF, IFC4, DSTV NC1, STAAD, BOM, nesting, Calc & Quote PDF
 │   │   ├── solver/          # 2D FEA, 3D 7-DOF warping & modal eigenvalue solvers
 │   │   └── validation/      # Analytical structural benchmark suite
-│   └── tests/               # pytest suite (61 tests)
+│   └── tests/               # pytest suite (62 tests)
 ├── apps/api/                # FastAPI REST API wrapping peb_core (auth, sessions, projects)
 │   └── tests/               # Auth & ownership isolation tests (2 tests)
 ├── apps/web/                # React 18 + TypeScript + Vite + Tailwind + Three.js UI
@@ -103,7 +103,7 @@ python -m venv .venv
 pip install -e packages/peb_core -r apps/api/requirements.txt
 pip install pytest
 
-# Run tests (63/63: 61 core + 2 auth API)
+# Run tests (64/64: 62 core + 2 auth API)
 python -m pytest packages/peb_core/tests apps/api/tests
 
 # Start API server (http://127.0.0.1:8000, Swagger docs at /docs)
@@ -146,7 +146,6 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build
 ## Current Roadmap / Known Gaps
 - Cross-check exported `.std` models against commercial STAAD.Pro / SAP2000 runs and document parity deltas.
 - Deepen country-specific `NSCP` / `BNBC` wind & seismic maps and `EC3` National Annex selectors.
-- Expand connection detailing (gusseted bracing, crane-bracket corbel/welds, splice plates, concrete breakout) and piece-marked secondary erection schedules.
 - Add automated Playwright E2E checks in CI and production PostgreSQL hosting deployment.
 
 ---

@@ -158,12 +158,20 @@ def _design_moment_end_plate(
     cap_web_weld = 0.7 * web_weld * fwd_n_per_mm2 * l_web_weld
     web_weld_rat = abs(v_max_n) / max(cap_web_weld, 1e-6)
 
-    # Knee / heavy moment continuity stiffener flag + Panel-Zone Web Shear + Bolt Prying Check
+    # Knee / heavy moment continuity stiffener flag + Panel-Zone Web Shear + T-Stub Bolt Prying Check
     requires_stiffener = (joint_type == "knee_end_plate") or (f_flange > 180_000.0)
-    # Bolt prying force allowance (simplified AISC DG4 / T-stub prying ratio <= 20% for stiffened plate)
-    prying_kn = (t_per_bolt * 0.14) / 1000.0
+    # Thickness-dependent prying allowance (AISC DG4 / T-stub ratio: thicker plate reduces prying)
+    prying_frac = max(0.05, min(0.28, 0.22 * (16.0 / max(plate_t, 12.0)) ** 1.5))
+    prying_kn = (t_per_bolt * prying_frac) / 1000.0
     t_with_prying = (t_per_bolt / 1000.0) + prying_kn
     prying_rat = t_with_prying / max(t_db / 1000.0, 1e-6)
+
+    # Bolt hole bearing / edge tear-out on end-plate (IS 800 Cl. 10.3.4 / AISC J3.10)
+    hole_dia = dia + 2.0
+    edge_dist = max(35.0, 1.5 * dia)
+    plate_fu = max(410.0, cfg.plate_fy_mpa * 1.4)
+    v_dpb = min(2.5 * 0.5 * edge_dist * plate_t * plate_fu, 2.5 * dia * plate_t * plate_fu) / gm_bolt
+    bearing_rat = v_per_bolt / max(v_dpb, 1e-6)
 
     checks = [
         CodeCheckItem(
@@ -184,7 +192,17 @@ def _design_moment_end_plate(
             unit="kN/bolt",
             ratio=round(prying_rat, 4),
             status="PASS" if prying_rat <= 1.0 else "WARN",
-            notes=f"Est. prying force +{prying_kn:.1f} kN/bolt (stiffened end-plate)",
+            notes=f"Est. prying force +{prying_kn:.1f} kN/bolt ({prying_frac * 100:.0f}%, t_p={plate_t:.0f} mm)",
+        ),
+        CodeCheckItem(
+            check_name="Plate Bearing / Tear-Out",
+            clause=f"{clause_base} (Bearing)",
+            demand=round(v_per_bolt / 1000.0, 2),
+            capacity=round(v_dpb / 1000.0, 2),
+            unit="kN/bolt",
+            ratio=round(bearing_rat, 4),
+            status="PASS" if bearing_rat <= 1.0 else "FAIL",
+            notes=f"End-plate t_p={plate_t:.0f} mm, hole={hole_dia:.0f} mm, e={edge_dist:.0f} mm",
         ),
         CodeCheckItem(
             check_name="Bolt Shear",
@@ -362,10 +380,26 @@ def _design_base_plate(
 
     comb_a, a_dia, t_cap_a, v_cap_a, t_r_a, v_r_a = sel_anchor if sel_anchor is not None else best_a  # type: ignore[misc]
 
-    # Required anchor embedment length in M25 concrete (bond stress ~ 1.4 MPa for plain/deformed anchor estimate)
+    # Required anchor embedment length in concrete (bond stress ~ 1.4 MPa scaled by sqrt(fck/25))
     tau_bd = 1.4 * math.sqrt(cfg.concrete_fck_mpa / 25.0)
     ld_req = max(20.0 * a_dia, t_per_anchor / max(math.pi * a_dia * tau_bd, 1e-6))
     embed_mm = float(math.ceil(max(400.0, ld_req) / 50.0) * 50.0)
+
+    # Concrete Tension Breakout Cone (ACI 318-19 Cl. 17.6.2 / EN 1992-4 simplified group check)
+    # Nb = k_c * sqrt(f'c) * h_ef^1.5 (k_c = 10 for cast-in headed/J-bolts, SI units N, mm, MPa)
+    # Single-anchor effective cone scaled conservatively by group factor for edge/spacing effects
+    fc_cyl = 0.80 * cfg.concrete_fck_mpa  # convert cube fck -> cylinder f'c
+    n_b_single_n = 10.0 * math.sqrt(max(fc_cyl, 10.0)) * (embed_mm ** 1.5)
+    phi_cb = 0.70 if primary_code in ("AISC", "NSCP", "BNBC") else 1.0 / 1.50
+    psi_group = 0.85  # conservative spacing/edge reduction for typical pedestal
+    n_cbg_n = phi_cb * psi_group * n_b_single_n
+    t_group_n = max(0.0, t_total)
+    cb_rat = t_group_n / max(n_cbg_n, 1e-6)
+
+    # Concrete Anchor Shear Pryout (ACI 318-19 Cl. 17.7.3: Vcp = k_cp * Ncb, k_cp = 2.0 for h_ef >= 65 mm)
+    k_cp = 2.0 if embed_mm >= 65.0 else 1.0
+    v_cp_n = phi_cb * k_cp * n_b_single_n
+    pryout_rat = abs(shear_n) / max(v_cp_n, 1e-6)
 
     # Recommend shear key / lug when horizontal base shear exceeds 60 kN
     requires_shear_key = abs(shear_n) > 60_000.0
@@ -421,6 +455,26 @@ def _design_base_plate(
             status="PASS" if comb_a <= 1.0 else "FAIL",
             notes=f"Governing uplift={uplift_n/1000.0:.1f} kN, shear={abs(shear_n)/1000.0:.1f} kN",
         ),
+        CodeCheckItem(
+            check_name="Concrete Tension Breakout",
+            clause="ACI 318-19 Cl. 17.6.2 / EN 1992-4",
+            demand=round(t_group_n / 1000.0, 1),
+            capacity=round(n_cbg_n / 1000.0, 1),
+            unit="kN",
+            ratio=round(cb_rat, 4),
+            status="PASS" if cb_rat <= 1.0 else "WARN",
+            notes=f"h_ef={embed_mm:.0f} mm in M{cfg.concrete_fck_mpa:.0f} (f'c={fc_cyl:.1f} MPa); confirm pedestal edges",
+        ),
+        CodeCheckItem(
+            check_name="Concrete Shear Pryout",
+            clause="ACI 318-19 Cl. 17.7.3",
+            demand=round(abs(shear_n) / 1000.0, 1),
+            capacity=round(v_cp_n / 1000.0, 1),
+            unit="kN",
+            ratio=round(pryout_rat, 4),
+            status="PASS" if pryout_rat <= 1.0 else "WARN",
+            notes=f"k_cp={k_cp:.1f} pryout resistance (add shear lug if D/C > 1.0)",
+        ),
     ]
 
     max_rat = max(c.ratio for c in checks)
@@ -453,6 +507,204 @@ def _design_base_plate(
         embedment_mm=embed_mm,
         requires_stiffener=is_fixed,
         requires_shear_key=requires_shear_key,
+        est_steel_weight_kg=round(wt_kg, 1),
+        checks=checks,
+    )
+
+
+def _design_gusset_connection(
+    primary_code: str,
+    cfg: ConnectionDesignConfig,
+    rod_dia_mm: float,
+    brace_tension_n: float,
+    gov_combo: str,
+) -> ConnectionJointResult:
+    """Design a braced-bay X-bracing gusset plate (Whitmore yielding, block/rupture & fillet weld)."""
+    gm_bolt, gm_weld, gm_plate, clause_base = _code_factors(primary_code)
+    plate_fu = max(410.0, cfg.plate_fy_mpa * 1.4)
+    plate_t = _pick_plate_thickness(max(10.0, brace_tension_n / max(180.0 * cfg.plate_fy_mpa / gm_plate, 1.0)))
+    plate_w = max(220.0, math.ceil((rod_dia_mm * 8.0 + 60.0) / 10.0) * 10.0)
+    plate_h = max(240.0, plate_w + 20.0)
+
+    # Whitmore effective width (30-degree spread from pin/clevis over lug length ~160 mm)
+    w_eff = min(plate_w, max(120.0, rod_dia_mm * 2.5 + 2.0 * 160.0 * math.tan(math.radians(30.0))))
+    t_yield_n = (w_eff * plate_t * cfg.plate_fy_mpa) / gm_plate
+    y_rat = brace_tension_n / max(t_yield_n, 1e-6)
+
+    # Net tension / pin tear-out rupture check (cleave edge ~ 2.0 * d_pin)
+    d_pin = max(20.0, round(rod_dia_mm * 1.15))
+    a_net = max(100.0, (w_eff - d_pin - 2.0) * plate_t)
+    t_rupt_n = 0.9 * a_net * plate_fu / gm_bolt
+    r_rat = brace_tension_n / max(t_rupt_n, 1e-6)
+
+    # Double-sided fillet weld connecting gusset to column/rafter web
+    fwd = cfg.weld_fu_mpa / (math.sqrt(3.0) * gm_weld)
+    weld_len = max(180.0, plate_h - 40.0) * 2.0
+    req_s = brace_tension_n / max(0.7 * fwd * weld_len, 1e-6)
+    weld_leg = float(max(6, math.ceil(req_s)))
+    weld_cap_n = 0.7 * weld_leg * fwd * weld_len
+    w_rat = brace_tension_n / max(weld_cap_n, 1e-6)
+
+    checks = [
+        CodeCheckItem(
+            check_name="Gusset Whitmore Yielding",
+            clause=f"{clause_base} (Whitmore 30°)",
+            demand=round(brace_tension_n / 1000.0, 1),
+            capacity=round(t_yield_n / 1000.0, 1),
+            unit="kN",
+            ratio=round(y_rat, 4),
+            status="PASS" if y_rat <= 1.0 else "FAIL",
+            notes=f"w_eff={w_eff:.0f} mm, t_g={plate_t:.0f} mm (PL {plate_w:.0f}×{plate_h:.0f}×{plate_t:.0f})",
+        ),
+        CodeCheckItem(
+            check_name="Gusset Net Section Rupture",
+            clause=f"{clause_base} (Rupture)",
+            demand=round(brace_tension_n / 1000.0, 1),
+            capacity=round(t_rupt_n / 1000.0, 1),
+            unit="kN",
+            ratio=round(r_rat, 4),
+            status="PASS" if r_rat <= 1.0 else "FAIL",
+            notes=f"Clevis pin Ø{d_pin:.0f} mm for Ø{rod_dia_mm:.0f} mm bracing rod",
+        ),
+        CodeCheckItem(
+            check_name="Gusset-to-Frame Weld",
+            clause=f"{clause_base} (Weld)",
+            demand=round(brace_tension_n / 1000.0, 1),
+            capacity=round(weld_cap_n / 1000.0, 1),
+            unit="kN",
+            ratio=round(w_rat, 4),
+            status="PASS" if w_rat <= 1.0 else "FAIL",
+            notes=f"{weld_leg:.0f} mm double-sided fillet weld, L={weld_len:.0f} mm total",
+        ),
+    ]
+    max_rat = max(c.ratio for c in checks)
+    wt_kg = (plate_w * plate_h * plate_t * 1e-9) * 7850.0
+    return ConnectionJointResult(
+        joint_id="J_GUSSET",
+        joint_type="gusset_bracing",
+        label="X-Bracing Gusset Plate (TYP Braced Bay)",
+        node_id="Braced Bays",
+        governing_combo=gov_combo,
+        status="PASS" if max_rat <= 1.0 else "FAIL",
+        max_ratio=round(max_rat, 4),
+        moment_knm=0.0,
+        shear_kn=round(brace_tension_n / 1000.0, 2),
+        axial_kn=round(brace_tension_n / 1000.0, 2),
+        plate_width_mm=plate_w,
+        plate_height_mm=plate_h,
+        plate_thickness_mm=plate_t,
+        bolt_diameter_mm=int(min(36, max(16, round(d_pin / 2) * 2))),
+        bolt_grade=cfg.bolt_grade,
+        bolt_count=2,
+        bolt_rows=1,
+        bolt_cols=2,
+        gauge_mm=100.0,
+        pitch_mm=80.0,
+        flange_weld_mm=weld_leg,
+        web_weld_mm=weld_leg,
+        requires_stiffener=False,
+        est_steel_weight_kg=round(wt_kg, 1),
+        checks=checks,
+    )
+
+
+def _design_crane_bracket(
+    primary_code: str,
+    cfg: ConnectionDesignConfig,
+    crane_cap_mt: float,
+    col_bf_mm: float,
+    gov_combo: str,
+) -> ConnectionJointResult:
+    """Design a welded tapered steel crane runway corbel / bracket attached to main column flange."""
+    _, gm_weld, gm_plate, clause_base = _code_factors(primary_code)
+    # Factored wheel load with 25% vertical impact & 1.5 load factor (typical single-girder EOT)
+    v_crane_n = (crane_cap_mt * 9.81 * 1.25 * 0.65) * 1.5 * 1000.0
+    h_surge_n = 0.10 * v_crane_n
+    ecc_mm = 380.0
+    m_crane_nmm = v_crane_n * ecc_mm
+
+    b_fl = max(200.0, math.ceil((col_bf_mm * 0.9) / 10.0) * 10.0)
+    d_root = max(450.0, math.ceil((crane_cap_mt * 18.0 + 350.0) / 25.0) * 25.0)
+    t_web = _pick_plate_thickness(max(12.0, v_crane_n / max(0.6 * cfg.plate_fy_mpa / gm_plate * d_root, 1.0)))
+    t_fl = _pick_plate_thickness(max(16.0, m_crane_nmm / max(b_fl * d_root * cfg.plate_fy_mpa / gm_plate, 1.0)))
+
+    # Corbel root bending & shear capacity
+    z_root = b_fl * t_fl * d_root + (t_web * d_root * d_root) / 6.0
+    m_cap_nmm = z_root * cfg.plate_fy_mpa / gm_plate
+    m_rat = m_crane_nmm / max(m_cap_nmm, 1e-6)
+
+    v_cap_n = 0.6 * cfg.plate_fy_mpa * d_root * t_web / gm_plate
+    v_rat = v_crane_n / max(v_cap_n, 1e-6)
+
+    # Combined fillet weld group attaching corbel root to column flange
+    fwd = cfg.weld_fu_mpa / (math.sqrt(3.0) * gm_weld)
+    l_eff = 2.0 * d_root + 2.0 * b_fl
+    f_weld_res = math.hypot(v_crane_n, m_crane_nmm / max(0.75 * d_root, 1.0))
+    req_s = f_weld_res / max(0.7 * fwd * l_eff, 1e-6)
+    weld_leg = float(max(8, math.ceil(req_s)))
+    if weld_leg % 2 != 0:
+        weld_leg += 1
+    weld_cap_n = 0.7 * weld_leg * fwd * l_eff
+    w_rat = f_weld_res / max(weld_cap_n, 1e-6)
+
+    checks = [
+        CodeCheckItem(
+            check_name="Bracket Root Flexure",
+            clause=f"{clause_base} (Corbel)",
+            demand=round(m_crane_nmm / 1e6, 2),
+            capacity=round(m_cap_nmm / 1e6, 2),
+            unit="kN·m",
+            ratio=round(m_rat, 4),
+            status="PASS" if m_rat <= 1.0 else "FAIL",
+            notes=f"{crane_cap_mt:g} MT EOT bracket, e={ecc_mm:.0f} mm, surge={h_surge_n/1000:.1f} kN",
+        ),
+        CodeCheckItem(
+            check_name="Bracket Web Shear",
+            clause=f"{clause_base} (Corbel)",
+            demand=round(v_crane_n / 1000.0, 1),
+            capacity=round(v_cap_n / 1000.0, 1),
+            unit="kN",
+            ratio=round(v_rat, 4),
+            status="PASS" if v_rat <= 1.0 else "FAIL",
+            notes=f"Web t_w={t_web:.0f} mm, depth={d_root:.0f} mm",
+        ),
+        CodeCheckItem(
+            check_name="Bracket-to-Column Weld",
+            clause=f"{clause_base} (Weld)",
+            demand=round(f_weld_res / 1000.0, 1),
+            capacity=round(weld_cap_n / 1000.0, 1),
+            unit="kN",
+            ratio=round(w_rat, 4),
+            status="PASS" if w_rat <= 1.0 else "FAIL",
+            notes=f"{weld_leg:.0f} mm fillet weld around flange & web (add horizontal stiffeners)",
+        ),
+    ]
+    max_rat = max(c.ratio for c in checks)
+    wt_kg = ((0.5 * d_root * (ecc_mm + 180.0) * t_web) + (2.0 * b_fl * (ecc_mm + 180.0) * t_fl)) * 1e-9 * 7850.0
+    return ConnectionJointResult(
+        joint_id="J_CRANE_BRACKET",
+        joint_type="crane_bracket",
+        label=f"Crane Corbel Bracket ({crane_cap_mt:g} MT EOT, TYP)",
+        node_id="Crane Rail",
+        governing_combo=gov_combo,
+        status="PASS" if max_rat <= 1.0 else "FAIL",
+        max_ratio=round(max_rat, 4),
+        moment_knm=round(m_crane_nmm / 1e6, 2),
+        shear_kn=round(v_crane_n / 1000.0, 2),
+        axial_kn=round(h_surge_n / 1000.0, 2),
+        plate_width_mm=b_fl,
+        plate_height_mm=d_root,
+        plate_thickness_mm=t_fl,
+        bolt_diameter_mm=20,
+        bolt_grade=cfg.bolt_grade,
+        bolt_count=4,
+        bolt_rows=2,
+        bolt_cols=2,
+        gauge_mm=max(100.0, b_fl - 80.0),
+        pitch_mm=100.0,
+        flange_weld_mm=weld_leg,
+        web_weld_mm=max(8.0, weld_leg - 2.0),
+        requires_stiffener=True,
         est_steel_weight_kg=round(wt_kg, 1),
         checks=checks,
     )
@@ -602,8 +854,41 @@ def design_frame_connections(
     )
 
     joints = [knee, splice, ridge, base]
-    # Count typical frame quantities: 2 knees + 2 splices + 1 ridge + 2 base plates
-    total_wt = 2 * knee.est_steel_weight_kg + 2 * splice.est_steel_weight_kg + ridge.est_steel_weight_kg + 2 * base.est_steel_weight_kg
+
+    # 5. X-Bracing Gusset Plate (typical braced bay rod tension estimated from wind base shear)
+    est_brace_dia = 24.0 if model.geometry.total_length_mm >= 40_000 else 20.0
+    est_brace_tension_n = max(45_000.0, abs(shear_max) * 1.15)
+    gusset = _design_gusset_connection(
+        primary_code=primary_code,
+        cfg=cfg,
+        rod_dia_mm=est_brace_dia,
+        brace_tension_n=est_brace_tension_n,
+        gov_combo=gov_base,
+    )
+    joints.append(gusset)
+
+    # 6. Optional Crane Runway Corbel Bracket when EOT crane is enabled
+    crane_wt = 0.0
+    if model.accessories_config.enable_crane:
+        crane_j = _design_crane_bracket(
+            primary_code=primary_code,
+            cfg=cfg,
+            crane_cap_mt=model.accessories_config.crane_capacity_mt,
+            col_bf_mm=col_sec.bf_top_mm,
+            gov_combo="CRANE+DL+LL",
+        )
+        joints.append(crane_j)
+        crane_wt = 2.0 * crane_j.est_steel_weight_kg
+
+    # Count typical frame quantities: 2 knees + 2 splices + 1 ridge + 2 base plates + 2 gussets (+ crane brackets)
+    total_wt = (
+        2 * knee.est_steel_weight_kg
+        + 2 * splice.est_steel_weight_kg
+        + ridge.est_steel_weight_kg
+        + 2 * base.est_steel_weight_kg
+        + 2 * gusset.est_steel_weight_kg
+        + crane_wt
+    )
     total_bolts = 2 * knee.bolt_count + 2 * splice.bolt_count + ridge.bolt_count
     total_anchors = 2 * base.bolt_count
 

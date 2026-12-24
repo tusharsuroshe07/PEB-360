@@ -15,7 +15,7 @@ def test_connections_generated_for_warehouse_preset():
     assert res.connections is not None
     conn = res.connections
     joint_ids = {j.joint_id for j in conn.joints}
-    assert joint_ids == {"J_KNEE", "J_SPLICE", "J_RIDGE", "J_BASE"}
+    assert {"J_KNEE", "J_SPLICE", "J_RIDGE", "J_BASE", "J_GUSSET"}.issubset(joint_ids)
     assert conn.total_connection_steel_per_frame_kg > 100.0
     assert conn.total_bolts_per_frame >= 20
     assert conn.total_anchors_per_frame == 8  # 2 pinned bases × 4 anchors
@@ -24,6 +24,31 @@ def test_connections_generated_for_warehouse_preset():
     assert knee.flange_weld_mm >= 6.0
     assert knee.plate_thickness_mm >= 12.0
     assert knee.requires_stiffener is True
+    knee_names = {c.check_name for c in knee.checks}
+    assert "Bolt Prying Action" in knee_names
+    assert "Plate Bearing / Tear-Out" in knee_names
+
+    base = next(j for j in conn.joints if j.joint_id == "J_BASE")
+    base_names = {c.check_name for c in base.checks}
+    assert "Concrete Tension Breakout" in base_names
+    assert "Concrete Shear Pryout" in base_names
+
+    gusset = next(j for j in conn.joints if j.joint_id == "J_GUSSET")
+    assert gusset.joint_type == "gusset_bracing"
+    assert len(gusset.checks) == 3
+
+
+def test_crane_bracket_connection_when_crane_enabled():
+    model = get_preset_by_id("warehouse_24x45")
+    model.accessories_config.enable_crane = True
+    model.accessories_config.crane_capacity_mt = 10.0
+    res = analyze_model(model, compute_buckling=False)
+    assert res.connections is not None
+    crane = next((j for j in res.connections.joints if j.joint_id == "J_CRANE_BRACKET"), None)
+    assert crane is not None
+    assert crane.joint_type == "crane_bracket"
+    assert crane.flange_weld_mm >= 8.0
+    assert crane.requires_stiffener is True
 
 
 def test_fixed_base_uses_six_anchors_per_column():
@@ -55,6 +80,9 @@ def test_bolt_grade_and_code_basis_switch():
 
 
 def test_dxf_and_pdf_include_connection_schedule():
+    from peb_core.outputs.framing_plan_dxf import export_framing_plan_dxf
+    from peb_core.outputs.shop_tickets_dxf import export_shop_tickets_dxf
+
     model = get_preset_by_id("warehouse_24x45")
     res = analyze_model(model, compute_buckling=False)
 
@@ -62,6 +90,16 @@ def test_dxf_and_pdf_include_connection_schedule():
     assert b"CONNECTION & BASE PLATE SCHEDULE" in dxf_bytes
     assert b"J_KNEE" in dxf_bytes
     assert b"J_BASE" in dxf_bytes
+
+    framing_bytes = export_framing_plan_dxf(model, res)
+    assert b"PIECE-MARKED SECONDARY & BRACING SCHEDULE" in framing_bytes
+    assert b"REVISION BLOCK" in framing_bytes
+    assert b"P-1" in framing_bytes
+
+    tickets_bytes = export_shop_tickets_dxf(model, res)
+    assert b"BOLT, ANCHOR & WELD CALLOUT SCHEDULE" in tickets_bytes
+    assert b"J_GUSSET" in tickets_bytes
+    assert b"REV 0" in tickets_bytes
 
     pdf_bytes = export_pdf_report(model, res)
     assert pdf_bytes[:4] == b"%PDF"

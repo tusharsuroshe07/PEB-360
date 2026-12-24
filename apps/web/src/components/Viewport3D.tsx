@@ -10,9 +10,9 @@ import { ModalModeOverlay } from './viewport/ModalModeOverlay';
 import { PropertyCard } from './viewport/PropertyCard';
 import { SCALE, TaperedSubMesh, ratioColor } from './viewport/TaperedSubMesh';
 
-/** Exposes an on-demand 3D canvas screenshot helper without keeping preserveDrawingBuffer on. */
-const SnapshotBridge: React.FC = () => {
-  const { gl, scene, camera } = useThree();
+/** Exposes snapshot capture and resets the 3D camera whenever a project is opened/switched. */
+const SnapshotBridge: React.FC<{ viewResetCounter: number }> = ({ viewResetCounter }) => {
+  const { gl, scene, camera, controls } = useThree();
   useEffect(() => {
     (window as unknown as Record<string, () => string>).__PEB_CAPTURE_3D__ = () => {
       gl.render(scene, camera);
@@ -22,6 +22,18 @@ const SnapshotBridge: React.FC = () => {
       delete (window as unknown as Record<string, unknown>).__PEB_CAPTURE_3D__;
     };
   }, [gl, scene, camera]);
+
+  useEffect(() => {
+    camera.position.set(34, 18, 44);
+    const orbit = controls as unknown as { target?: { set: (x: number, y: number, z: number) => void }; update?: () => void } | null;
+    if (orbit?.target) {
+      orbit.target.set(0, 5, 0);
+      orbit.update?.();
+    } else {
+      camera.lookAt(0, 5, 0);
+    }
+  }, [viewResetCounter, camera, controls]);
+
   return null;
 };
 
@@ -571,12 +583,20 @@ export const Viewport3D: React.FC = () => {
     setSelectedObject,
     setSelectedStationId,
     setActiveTab,
+    viewResetCounter,
     result,
   } = useAppStore();
   const [shellMode, setShellMode] = useState<ShellMode>('real');
   const [showProps, setShowProps] = useState<boolean>(false);
   const [showWalls, setShowWalls] = useState<boolean>(false);
   const [animateDeflect, setAnimateDeflect] = useState<boolean>(true);
+
+  useEffect(() => {
+    setShellMode('real');
+    setShowProps(false);
+    setShowWalls(false);
+    setAnimateDeflect(true);
+  }, [viewResetCounter]);
 
   const modes: { id: ViewMode; label: string }[] = [
     { id: 'solid', label: 'Solid' },
@@ -595,7 +615,7 @@ export const Viewport3D: React.FC = () => {
           if (showProps) setSelectedObject(null);
         }}
       >
-        <SnapshotBridge />
+        <SnapshotBridge viewResetCounter={viewResetCounter} />
         <SceneContent shellMode={shellMode} showProps={showProps} showWalls={showWalls} animateDeflect={animateDeflect} />
       </Canvas>
 

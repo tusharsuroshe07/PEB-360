@@ -3,19 +3,77 @@ import { CheckCircle2, Download, RefreshCw, XCircle } from 'lucide-react';
 import { useAppStore } from '../store';
 import type { ConnectionJointResult } from '../types';
 
-const Badge: React.FC<{ status: 'PASS' | 'FAIL' | 'WARN' }> = ({ status }) =>
-  status === 'PASS' ? (
-    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-      <CheckCircle2 className="w-3 h-3" /> PASS
-    </span>
-  ) : (
+const Badge: React.FC<{ status: 'PASS' | 'FAIL' | 'WARN' }> = ({ status }) => {
+  if (status === 'PASS') {
+    return (
+      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+        <CheckCircle2 className="w-3 h-3" /> PASS
+      </span>
+    );
+  }
+  if (status === 'WARN') {
+    return (
+      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/35">
+        WARN
+      </span>
+    );
+  }
+  return (
     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-500/15 text-red-400 border border-red-500/30">
       <XCircle className="w-3 h-3" /> FAIL
     </span>
   );
+};
 
-/** Scaled 2D SVG engineering sketch of the selected end-plate or base-plate connection. */
+/** Scaled 2D SVG engineering sketch of end-plate, base-plate, gusset, or crane bracket. */
 const ConnectionSketch: React.FC<{ joint: ConnectionJointResult }> = ({ joint }) => {
+  if (joint.joint_type === 'gusset_bracing') {
+    return (
+      <svg viewBox="0 0 200 172" className="w-full h-44 bg-slate-950 border border-slate-800 rounded">
+        <text x={100} y={14} textAnchor="middle" fill="#7dd3fc" fontSize="9" fontWeight="bold">
+          Gusset PL {joint.plate_width_mm.toFixed(0)}×{joint.plate_height_mm.toFixed(0)}×{joint.plate_thickness_mm.toFixed(0)} mm
+        </text>
+        {/* Column flange */}
+        <rect x={30} y={24} width={16} height={124} fill="#334155" stroke="#64748b" />
+        {/* Triangular/Chamfered Gusset */}
+        <polygon points="46,42 152,118 46,138" fill="#0f172a" stroke="#38bdf8" strokeWidth={1.6} />
+        {/* Diagonal bracing rod */}
+        <line x1={120} y1={105} x2={182} y2={38} stroke="#f59e0b" strokeWidth={5} strokeLinecap="round" />
+        {/* Clevis pin */}
+        <circle cx={120} cy={105} r={6} fill="#090e1a" stroke="#10b981" strokeWidth={2} />
+        {/* Fillet weld ticks */}
+        <line x1={46} y1={42} x2={46} y2={138} stroke="#ef4444" strokeWidth={3} strokeDasharray="4 3" />
+        <text x={100} y={160} textAnchor="middle" fill="#94a3b8" fontSize="8.5" fontFamily="monospace">
+          Pin Ø{joint.bolt_diameter_mm} · Weld {joint.flange_weld_mm.toFixed(0)} mm dbl fillet
+        </text>
+      </svg>
+    );
+  }
+
+  if (joint.joint_type === 'crane_bracket') {
+    return (
+      <svg viewBox="0 0 200 172" className="w-full h-44 bg-slate-950 border border-slate-800 rounded">
+        <text x={100} y={14} textAnchor="middle" fill="#7dd3fc" fontSize="9" fontWeight="bold">
+          Crane Corbel ({joint.plate_height_mm.toFixed(0)} mm deep)
+        </text>
+        {/* Main column */}
+        <rect x={28} y={24} width={22} height={126} fill="#334155" stroke="#64748b" />
+        {/* Horizontal stiffeners */}
+        <rect x={28} y={56} width={22} height={4} fill="#f59e0b" />
+        <rect x={28} y={120} width={22} height={4} fill="#f59e0b" />
+        {/* Tapered corbel web */}
+        <polygon points="50,56 150,56 150,78 50,124" fill="#0f172a" stroke="#38bdf8" strokeWidth={1.6} />
+        {/* Top flange & crane seat */}
+        <rect x={50} y={52} width={104} height={6} fill="#f59e0b" />
+        <rect x={112} y={36} width={14} height={16} fill="#cbd5e1" stroke="#64748b" />
+        {/* Root weld */}
+        <line x1={50} y1={52} x2={50} y2={124} stroke="#ef4444" strokeWidth={3} strokeDasharray="4 3" />
+        <text x={100} y={160} textAnchor="middle" fill="#94a3b8" fontSize="8.5" fontFamily="monospace">
+          PL {joint.plate_width_mm.toFixed(0)}×{joint.plate_thickness_mm.toFixed(0)} · Weld {joint.flange_weld_mm.toFixed(0)} mm
+        </text>
+      </svg>
+    );
+  }
   const maxDim = Math.max(joint.plate_width_mm, joint.plate_height_mm, 1);
   const scale = 128 / maxDim;
   const pw = joint.plate_width_mm * scale;

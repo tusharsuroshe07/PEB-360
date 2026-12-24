@@ -114,6 +114,50 @@ def export_framing_plan_dxf(model: ProjectModel, result: AnalysisResult) -> byte
     for i, line in enumerate(sched):
         msp.add_text(line, dxfattribs={"layer": "TEXT", "height": 200}).set_placement((0.0, ty - 420.0 - i * 310.0))
 
+    # Piece-Marked Secondary & Bracing Cut Schedule (right of main plan)
+    sx0 = len_mm + margin + 1800.0
+    sy0 = span_mm + 400.0
+    num_bays = max(1, len(z_list) - 1)
+    typ_bay_mm = model.geometry.typical_bay_width_mm
+    girt_ys = sorted({round(sm.start[1], 1) for sm in result.secondary_members_3d if sm.kind == "girt"})
+    n_braced = max(1, len(braced_bays))
+    roof_diag_mm = ((typ_bay_mm ** 2) + ((span_mm * 0.5) ** 2)) ** 0.5
+    wall_diag_mm = ((typ_bay_mm ** 2) + (model.geometry.eave_height_left_mm ** 2)) ** 0.5
+
+    piece_rows = [
+        ("MARK", "ELEMENT", "PROFILE / SPEC", "QTY", "CUT LEN (mm)"),
+        ("P-1", "Roof Z-Purlin", f"Z200x75x20x2.0 ({model.meta.cold_formed_code})", str(len(purlin_xs) * num_bays), f"{typ_bay_mm + 600:.0f} (incl. lap)"),
+        ("G-1", "Wall C-Girt", f"C175x65x20x1.8 ({model.meta.cold_formed_code})", str(max(2, len(girt_ys)) * 2 * num_bays), f"{typ_bay_mm:.0f}"),
+        ("ES-1", "Eave Strut", lat.eave_strut_profile if lat else "SHS 150x150x5.0", str(max(2, len(eave_xs)) * num_bays), f"{typ_bay_mm:.0f}"),
+        ("RB-1", "Roof X-Brace Rod", f"Ø{lat.roof_brace_rod_dia_mm if lat else 20} mm w/ turnbuckle", str(n_braced * 4), f"{roof_diag_mm:.0f}"),
+        ("WB-1", "Wall X-Brace Rod", f"Ø{lat.wall_brace_rod_dia_mm if lat else 24} mm w/ clevis", str(n_braced * 4), f"{wall_diag_mm:.0f}"),
+        ("WC-1", "End-Wall Wind Col", lat.wind_column_profile if lat else "ISMB 250", str((lat.wind_column_count_per_end if lat else 2) * 2), f"{model.geometry.eave_height_left_mm:.0f}+"),
+    ]
+    tbl_w = 13800.0
+    row_h = 620.0
+    msp.add_text("PIECE-MARKED SECONDARY & BRACING SCHEDULE", dxfattribs={"layer": "TEXT", "height": 260}).set_placement((sx0, sy0 + 300.0))
+    col_xs = [sx0, sx0 + 1600.0, sx0 + 4900.0, sx0 + 9500.0, sx0 + 10900.0]
+    for r_i, row in enumerate(piece_rows):
+        ry = sy0 - r_i * row_h
+        msp.add_lwpolyline([(sx0, ry), (sx0 + tbl_w, ry), (sx0 + tbl_w, ry - row_h), (sx0, ry - row_h)], close=True, dxfattribs={"layer": "DIMENSIONS"})
+        for cx, val in zip(col_xs, row):
+            msp.add_text(val, dxfattribs={"layer": "TEXT", "height": 175}).set_placement((cx + 120.0, ry - 410.0))
+
+    # Revision & Title Block
+    ry_rev = sy0 - (len(piece_rows) + 1) * row_h
+    msp.add_text("REVISION BLOCK & TITLE", dxfattribs={"layer": "TEXT", "height": 240}).set_placement((sx0, ry_rev + 220.0))
+    rev_rows = [
+        ("REV", "DESCRIPTION", "AUTHOR", "STATUS"),
+        ("0", "Preliminary Framing Issue", "PEB 360", "FOR REVIEW"),
+        ("PROJECT", model.meta.name[:28], "CODE", f"{model.meta.primary_code}/{model.meta.load_code}"),
+    ]
+    rev_xs = [sx0, sx0 + 1800.0, sx0 + 7800.0, sx0 + 10400.0]
+    for r_i, row in enumerate(rev_rows):
+        ry = ry_rev - r_i * row_h
+        msp.add_lwpolyline([(sx0, ry), (sx0 + tbl_w, ry), (sx0 + tbl_w, ry - row_h), (sx0, ry - row_h)], close=True, dxfattribs={"layer": "DIMENSIONS"})
+        for cx, val in zip(rev_xs, row):
+            msp.add_text(val, dxfattribs={"layer": "TEXT", "height": 165}).set_placement((cx + 120.0, ry - 400.0))
+
     stream = io.StringIO()
     doc.write(stream)
     return stream.getvalue().encode("utf-8")

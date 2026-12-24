@@ -193,7 +193,7 @@ export interface ConnectionDesignConfig {
 
 export interface ConnectionJointResult {
   joint_id: string;
-  joint_type: 'knee_end_plate' | 'splice_end_plate' | 'ridge_end_plate' | 'base_plate';
+  joint_type: 'knee_end_plate' | 'splice_end_plate' | 'ridge_end_plate' | 'base_plate' | 'gusset_bracing' | 'crane_bracket';
   label: string;
   node_id: string;
   governing_combo: string;

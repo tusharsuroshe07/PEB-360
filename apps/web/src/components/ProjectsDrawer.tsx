@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   ClipboardCheck,
+  Copy,
   Database,
   FilePlus2,
   FolderOpen,
@@ -9,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   Trash2,
   X,
   XCircle,
@@ -54,9 +56,11 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
     presets,
     projects,
     currentProjectId,
+    isDirty,
     saving,
     saveCurrentProject,
     saveProjectAsNew,
+    duplicateSavedProject,
     createNewProject,
     loadSavedProject,
     setProjects,
@@ -75,8 +79,10 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
   const [newCode, setNewCode] = useState<PrimaryCodeId>('IS800');
 
   const [saveName, setSaveName] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [pendingLoadId, setPendingLoadId] = useState<number | null>(null);
   const [reviewOpenId, setReviewOpenId] = useState<number | null>(null);
   const [reviewLogs, setReviewLogs] = useState<Record<number, ReviewLogItem[]>>({});
   const [reviewNote, setReviewNote] = useState('');
@@ -157,7 +163,12 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
     }
   };
 
-  const handleLoad = async (p: SavedProjectSummary) => {
+  const handleLoad = async (p: SavedProjectSummary, skipDirtyCheck = false) => {
+    if (isDirty && p.id !== currentProjectId && !skipDirtyCheck) {
+      setPendingLoadId(p.id);
+      return;
+    }
+    setPendingLoadId(null);
     setBusyId(p.id);
     setErr(null);
     try {
@@ -169,6 +180,31 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
       setBusyId(null);
     }
   };
+
+  const handleSaveAndLoad = async (p: SavedProjectSummary) => {
+    setBusyId(p.id);
+    setErr(null);
+    try {
+      await saveCurrentProject(saveName.trim() || undefined);
+      setPendingLoadId(null);
+      await loadSavedProject(p.id);
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to save and switch project.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const filteredProjects = projects.filter((p) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.primary_code.toLowerCase().includes(q) ||
+      p.status.toLowerCase().includes(q)
+    );
+  });
 
   const handleDelete = async (id: number) => {
     setBusyId(id);
@@ -476,6 +512,18 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
 
             {/* Saved Projects List */}
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {projects.length > 0 && (
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Filter saved projects..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded pl-8 pr-2.5 py-1.5 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+              )}
               {projects.length === 0 ? (
                 <div className="text-center py-8 px-4 border border-dashed border-slate-800 rounded-lg text-slate-400 text-xs space-y-3">
                   <div>No saved projects yet for this account.</div>
@@ -486,8 +534,12 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
                     <Plus className="w-3.5 h-3.5" /> Create Your First Project
                   </button>
                 </div>
+              ) : filteredProjects.length === 0 ? (
+                <div className="text-center py-6 text-slate-400 text-xs">
+                  No projects match &ldquo;{searchQuery}&rdquo;.
+                </div>
               ) : (
-                projects.map((p) => {
+                filteredProjects.map((p) => {
                   const isActive = p.id === currentProjectId;
                   const isBusy = busyId === p.id;
                   const logs = reviewLogs[p.id] || [];
@@ -526,7 +578,7 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
                           disabled={isBusy}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-[11px] font-medium disabled:opacity-40"
                         >
-                          <FolderOpen className="w-3 h-3" /> Load
+                          <FolderOpen className="w-3 h-3" /> {isActive ? 'Reload' : 'Open'}
                         </button>
                         <button
                           onClick={() => void toggleReview(p.id)}
@@ -534,6 +586,14 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
                           className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] disabled:opacity-40"
                         >
                           <ClipboardCheck className="w-3 h-3 text-emerald-400" /> Review
+                        </button>
+                        <button
+                          onClick={() => void duplicateSavedProject(p.id)}
+                          disabled={isBusy || saving}
+                          title="Duplicate project"
+                          className="p-1 rounded bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-slate-300 disabled:opacity-40"
+                        >
+                          <Copy className="w-3 h-3" />
                         </button>
                         <div className="flex-1" />
                         {confirmDeleteId === p.id ? (
@@ -563,6 +623,34 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
                           </button>
                         )}
                       </div>
+
+                      {pendingLoadId === p.id && (
+                        <div className="mt-2 pt-2 border-t border-amber-700/50 bg-amber-950/40 rounded p-2 space-y-1.5 text-[10px]">
+                          <div className="text-amber-200">You have unsaved edits on the active project.</div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => void handleSaveAndLoad(p)}
+                              disabled={isBusy || saving}
+                              className="flex-1 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                            >
+                              Save &amp; Open
+                            </button>
+                            <button
+                              onClick={() => void handleLoad(p, true)}
+                              disabled={isBusy}
+                              className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                            >
+                              Discard
+                            </button>
+                            <button
+                              onClick={() => setPendingLoadId(null)}
+                              className="px-2 py-1 rounded bg-slate-900 text-slate-400"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {reviewOpenId === p.id && (
                         <div className="mt-2.5 pt-2.5 border-t border-slate-800 space-y-2">

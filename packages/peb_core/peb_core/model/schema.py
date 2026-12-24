@@ -500,7 +500,7 @@ class SeismicSummary(BaseModel):
 
 class ConnectionJointResult(BaseModel):
     joint_id: str
-    joint_type: Literal["knee_end_plate", "splice_end_plate", "ridge_end_plate", "base_plate"]
+    joint_type: Literal["knee_end_plate", "splice_end_plate", "ridge_end_plate", "base_plate", "gusset_bracing", "crane_bracket"]
     label: str
     node_id: str
     governing_combo: str

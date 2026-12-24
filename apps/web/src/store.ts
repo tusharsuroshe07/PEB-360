@@ -50,6 +50,8 @@ interface AppState {
   presets: Record<string, ProjectModel>;
   projects: SavedProjectSummary[];
   currentProjectId: number | null;
+  isDirty: boolean;
+  viewResetCounter: number;
   activePresetId: string;
   model: ProjectModel | null;
   previousModel: ProjectModel | null;
@@ -85,6 +87,7 @@ interface AppState {
   createNewProject: (input: NewProjectInput) => Promise<void>;
   saveCurrentProject: (nameOverride?: string) => Promise<void>;
   saveProjectAsNew: (name: string) => Promise<void>;
+  duplicateSavedProject: (id: number) => Promise<void>;
   setProjects: (projects: SavedProjectSummary[]) => void;
   updateModel: (updater: (m: ProjectModel) => ProjectModel) => void;
   runAnalyze: () => Promise<void>;
@@ -103,6 +106,16 @@ interface AppState {
   setActiveTab: (tab: 'summary' | 'trace' | 'connections' | 'warehouse' | 'bom' | 'optimizer' | 'modules' | 'pro' | 'validation' | 'nesting' | 'modal') => void;
 }
 
+const DEFAULT_VIEW_STATE = {
+  viewMode: 'solid' as ViewMode,
+  showSecondary: true,
+  showBracing: true,
+  showLoads: true,
+  selectedObject: null,
+  activeModalMode: null,
+  activeTab: 'summary' as const,
+};
+
 export const useAppStore = create<AppState>((set, get) => ({
   user: null,
   authChecked: false,
@@ -113,6 +126,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   presets: {},
   projects: [],
   currentProjectId: null,
+  isDirty: false,
+  viewResetCounter: 0,
   activePresetId: 'warehouse_24x45',
   model: null,
   previousModel: null,
@@ -120,10 +135,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   historyFuture: [],
   result: null,
   optimization: null,
-  viewMode: 'utilization',
-  showSecondary: true,
-  showBracing: true,
-  showLoads: true,
+  ...DEFAULT_VIEW_STATE,
   selectedCase: '1.5(DL+CL+LL)',
   selectedStationId: null,
   selectedObject: null,
@@ -199,14 +211,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       user: null,
       projects: [],
       currentProjectId: null,
+      isDirty: false,
+      viewResetCounter: get().viewResetCounter + 1,
       model: null,
       previousModel: null,
       historyPast: [],
       historyFuture: [],
       result: null,
       optimization: null,
-      selectedObject: null,
-      activeModalMode: null,
+      ...DEFAULT_VIEW_STATE,
       toast: null,
       error: null,
       authError: null,
@@ -225,6 +238,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         presets,
         projects,
         activePresetId: firstId,
+        currentProjectId: null,
+        isDirty: false,
         model,
         result,
         selectedCase: result.governing_combo || '1.5(DL+CL+LL)',
@@ -240,7 +255,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     const preset = get().presets[id];
     if (!preset) return;
     const model = structuredClone(preset);
-    set({ activePresetId: id, currentProjectId: null, model, optimization: null, loading: true, error: null });
+    set({
+      activePresetId: id,
+      currentProjectId: null,
+      isDirty: false,
+      viewResetCounter: get().viewResetCounter + 1,
+      ...DEFAULT_VIEW_STATE,
+      model,
+      optimization: null,
+      loading: true,
+      error: null,
+    });
     try {
       const result = await analyzeModelApi(model);
       set({
@@ -255,7 +280,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   loadProjectModel: async (incoming) => {
-    set({ model: incoming, currentProjectId: null, optimization: null, loading: true, error: null });
+    set({
+      model: incoming,
+      currentProjectId: null,
+      isDirty: false,
+      viewResetCounter: get().viewResetCounter + 1,
+      ...DEFAULT_VIEW_STATE,
+      optimization: null,
+      loading: true,
+      error: null,
+    });
     try {
       const result = await analyzeModelApi(incoming);
       set({
@@ -320,14 +354,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         model: next,
         currentProjectId: saved.id,
+        isDirty: false,
+        viewResetCounter: get().viewResetCounter + 1,
+        ...DEFAULT_VIEW_STATE,
         projects,
         result,
         optimization: null,
         previousModel: null,
         historyPast: [],
         historyFuture: [],
-        selectedObject: null,
-        activeModalMode: null,
         selectedCase: result.governing_combo || '1.5(DL+CL+LL)',
         selectedStationId: result.station_results[0]?.sub_element_id ?? null,
         loading: false,
@@ -353,8 +388,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({
         model: detail.model,
         currentProjectId: detail.id,
+        isDirty: false,
+        viewResetCounter: get().viewResetCounter + 1,
+        ...DEFAULT_VIEW_STATE,
         optimization: null,
         result,
+        historyPast: [],
+        historyFuture: [],
         selectedCase: result.governing_combo || '1.5(DL+CL+LL)',
         selectedStationId: result.station_results[0]?.sub_element_id ?? null,
         loading: false,
@@ -376,7 +416,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const saved = await saveProjectApi(name, 'build', modelToSave, currentProjectId);
       const projects = await listProjectsApi();
-      set({ model: modelToSave, currentProjectId: saved.id, projects, saving: false, toast: `Saved "${saved.name}"` });
+      set({ model: modelToSave, currentProjectId: saved.id, isDirty: false, projects, saving: false, toast: `Saved "${saved.name}"` });
       setTimeout(() => set({ toast: null }), 2800);
     } catch (e) {
       set({ error: e instanceof Error ? e.message : 'Save failed', saving: false });
@@ -392,10 +432,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const saved = await saveProjectApi(cleanName, 'build', modelToSave, null);
       const projects = await listProjectsApi();
-      set({ model: modelToSave, currentProjectId: saved.id, projects, saving: false, toast: `Saved new "${saved.name}"` });
+      set({ model: modelToSave, currentProjectId: saved.id, isDirty: false, projects, saving: false, toast: `Saved new "${saved.name}"` });
       setTimeout(() => set({ toast: null }), 2800);
     } catch (e) {
       set({ error: e instanceof Error ? e.message : 'Save failed', saving: false });
+    }
+  },
+
+  duplicateSavedProject: async (id) => {
+    set({ saving: true, error: null, toast: null });
+    try {
+      const detail = await getProjectApi(id);
+      const copyName = `${detail.name} (Copy)`;
+      const copyModel = { ...detail.model, meta: { ...detail.model.meta, name: copyName } };
+      await saveProjectApi(copyName, detail.mode || 'build', copyModel, null);
+      const projects = await listProjectsApi();
+      set({ projects, saving: false, toast: `Duplicated "${detail.name}"` });
+      setTimeout(() => set({ toast: null }), 2800);
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : 'Duplicate failed', saving: false });
     }
   },
 
@@ -403,7 +458,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const cur = get().model;
     if (!cur) return;
     const past = [...get().historyPast.slice(-24), structuredClone(cur)];
-    set({ model: updater(structuredClone(cur)), historyPast: past, historyFuture: [] });
+    set({ model: updater(structuredClone(cur)), isDirty: true, historyPast: past, historyFuture: [] });
   },
 
   undoModel: () => {

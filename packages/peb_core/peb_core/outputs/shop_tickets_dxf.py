@@ -20,6 +20,7 @@ def export_shop_tickets_dxf(model: ProjectModel, result: AnalysisResult) -> byte
     msp = doc.modelspace()
 
     doc.layers.add("TICKET_BORDER", color=8)
+    doc.layers.add("SCHEDULE_BORDER", color=4)
     doc.layers.add("PLATE_PROFILE", color=3)
     doc.layers.add("DIMENSIONS", color=7)
     doc.layers.add("TEXT", color=7)
@@ -92,6 +93,50 @@ def export_shop_tickets_dxf(model: ProjectModel, result: AnalysisResult) -> byte
         f"INDIVIDUAL SHOP FABRICATION PIECE TICKETS — {model.meta.name} ({len(items)} marks)",
         dxfattribs={"layer": "TEXT", "height": 220},
     ).set_placement((0.0, box_h + 260.0))
+
+    # Bolt, Weld Symbol & Connection Hardware Schedule below piece tickets
+    last_row = (max(0, len(items) - 1)) // cols
+    sy = -(last_row + 1) * (box_h + gap_y) - 350.0
+    tbl_w = cols * box_w + (cols - 1) * gap_x
+    row_h = 400.0
+    msp.add_text("BOLT, ANCHOR & WELD CALLOUT SCHEDULE", dxfattribs={"layer": "TEXT", "height": 185}).set_placement((0.0, sy + 180.0))
+
+    headers = ("JOINT ID", "DESCRIPTION", "PLATE (W x H x T mm)", "BOLTS / ANCHORS", "FILLET WELD (F/W)", "REMARKS")
+    cxs = [0.0, 2100.0, 6600.0, 9600.0, 12400.0, 14600.0]
+    rows_tbl: list[tuple[str, ...]] = [headers]
+    if result.connections is not None:
+        for j in result.connections.joints:
+            rem_parts = []
+            if j.requires_stiffener:
+                rem_parts.append("STIFF")
+            if j.requires_shear_key:
+                rem_parts.append("SHEAR KEY")
+            if j.embedment_mm > 0:
+                rem_parts.append(f"EMBED {j.embedment_mm:.0f}")
+            rows_tbl.append(
+                (
+                    j.joint_id,
+                    j.label[:30],
+                    f"{j.plate_width_mm:.0f}x{j.plate_height_mm:.0f}x{j.plate_thickness_mm:.0f}",
+                    f"{j.bolt_count}xM{j.bolt_diameter_mm} Gr.{j.bolt_grade}",
+                    f"FL {j.flange_weld_mm:.0f} / WB {j.web_weld_mm:.0f} mm",
+                    ", ".join(rem_parts) or "STD",
+                )
+            )
+    else:
+        rows_tbl.append(("N/A", "Run full analysis for schedule", "-", "-", "-", "-"))
+
+    for r_i, row in enumerate(rows_tbl):
+        ry = sy - r_i * row_h
+        msp.add_lwpolyline([(0.0, ry), (tbl_w, ry), (tbl_w, ry - row_h), (0.0, ry - row_h)], close=True, dxfattribs={"layer": "SCHEDULE_BORDER"})
+        for cx, val in zip(cxs, row):
+            msp.add_text(val, dxfattribs={"layer": "TEXT", "height": 115}).set_placement((cx + 100.0, ry - 260.0))
+
+    ry_rev = sy - len(rows_tbl) * row_h - 260.0
+    msp.add_text(
+        f"REV 0 | PRELIMINARY SHOP ISSUE | CODE: {model.meta.primary_code}/{model.meta.load_code} | PEB 360 — VERIFY & STAMP BEFORE FABRICATION",
+        dxfattribs={"layer": "TEXT", "height": 125},
+    ).set_placement((0.0, ry_rev))
 
     stream = io.StringIO()
     doc.write(stream)

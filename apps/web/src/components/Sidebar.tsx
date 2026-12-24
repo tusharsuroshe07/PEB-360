@@ -58,9 +58,21 @@ const SectionEditor: React.FC<{
 );
 
 export const Sidebar: React.FC = () => {
-  const { presets, activePresetId, selectPreset, model, updateModel } = useAppStore();
+  const {
+    presets,
+    activePresetId,
+    selectPreset,
+    projects,
+    currentProjectId,
+    isDirty,
+    loadSavedProject,
+    saveCurrentProject,
+    model,
+    updateModel,
+  } = useAppStore();
   const [tab, setTab] = useState<'geometry' | 'sections' | 'loads'>('geometry');
   const [cities, setCities] = useState<CityRow[]>([]);
+  const [pendingSwitchId, setPendingSwitchId] = useState<number | null>(null);
 
   useEffect(() => {
     fetch('/api/v1/india-cities')
@@ -88,8 +100,73 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside className="w-72 shrink-0 bg-slate-900 border-r border-slate-800 flex flex-col overflow-hidden">
-      {/* Preset & Design Code selectors */}
+      {/* Saved Projects Switcher & Design Code selectors */}
       <div className="p-3 border-b border-slate-800 space-y-2">
+        {projects.length > 0 && (
+          <div className="space-y-1">
+            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+              <span>My Saved Projects ({projects.length})</span>
+              {isDirty && <span className="text-amber-300 font-normal normal-case">• Unsaved</span>}
+            </div>
+            <select
+              value={currentProjectId ?? ''}
+              onChange={(e) => {
+                const id = Number(e.target.value);
+                if (!id || id === currentProjectId) return;
+                if (isDirty) {
+                  setPendingSwitchId(id);
+                } else {
+                  void loadSavedProject(id);
+                }
+              }}
+              className="w-full bg-slate-950 border border-sky-500/40 rounded px-2 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-400"
+            >
+              {currentProjectId === null && (
+                <option value="">(Unsaved Draft / Preset)</option>
+              )}
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.status})
+                </option>
+              ))}
+            </select>
+            {pendingSwitchId !== null && (
+              <div className="bg-amber-950/50 border border-amber-700/70 rounded p-2 space-y-1.5 text-[10px]">
+                <div className="text-amber-200">Save changes to current file before switching?</div>
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={async () => {
+                      const target = pendingSwitchId;
+                      setPendingSwitchId(null);
+                      await saveCurrentProject();
+                      await loadSavedProject(target);
+                    }}
+                    className="flex-1 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                  >
+                    Save &amp; Switch
+                  </button>
+                  <button
+                    onClick={() => {
+                      const target = pendingSwitchId;
+                      setPendingSwitchId(null);
+                      void loadSavedProject(target);
+                    }}
+                    className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                  >
+                    Discard
+                  </button>
+                  <button
+                    onClick={() => setPendingSwitchId(null)}
+                    className="px-1.5 py-1 rounded bg-slate-900 text-slate-400"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="space-y-1">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Building Preset</div>
           <select
