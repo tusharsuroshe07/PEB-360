@@ -30,7 +30,9 @@ export const AccountModal: React.FC<Props> = ({ open, onClose }) => {
       setErr(null);
       setTab('profile');
     }
-  }, [open, user]);
+    // Reset only when the modal opens — not when `user` updates after saving profile.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   if (!open || !user) return null;
 
