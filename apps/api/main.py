@@ -86,6 +86,15 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class UpdateProfileRequest(BaseModel):
+    full_name: str = Field(min_length=1, max_length=80)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=1, max_length=128)
+
+
 class SaveProjectRequest(BaseModel):
     project_id: int | None = None
     name: str = Field(min_length=1, max_length=120)
@@ -118,7 +127,7 @@ def register(req: RegisterRequest, request: Request, response: Response) -> dict
     pw_hash = auth.hash_password(req.password)
     try:
         user = db.create_user(email=email, full_name=req.full_name, password_hash=pw_hash)
-    except sqlite3.IntegrityError:
+    except db.DuplicateEmailError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="An account with this email already exists.",
@@ -169,6 +178,53 @@ def logout(request: Request, response: Response) -> dict:
 @app.get("/api/v1/auth/me")
 def get_me(current_user: dict = Depends(auth.get_current_user)) -> dict:
     return {"user": auth.public_user_dict(current_user)}
+
+
+@app.patch("/api/v1/auth/profile")
+def update_profile(
+    req: UpdateProfileRequest,
+    current_user: dict = Depends(auth.get_current_user),
+) -> dict:
+    clean_name = req.full_name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Display name cannot be empty.")
+    updated = db.update_user_profile(current_user["id"], clean_name)
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    return {"user": auth.public_user_dict(updated)}
+
+
+@app.post("/api/v1/auth/change-password")
+def change_password(
+    req: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    current_user: dict = Depends(auth.get_current_user),
+) -> dict:
+    key = _client_key(request, current_user["email"])
+    auth.auth_rate_limiter.check(key)
+    user_row = db.get_user_by_id(current_user["id"])
+    if not user_row or not auth.verify_password(req.current_password, user_row["password_hash"]):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
+    auth.validate_password(req.new_password)
+    if req.new_password == req.current_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from your current password.",
+        )
+    new_hash = auth.hash_password(req.new_password)
+    db.update_user_password(current_user["id"], new_hash)
+    auth.auth_rate_limiter.reset(key)
+    # Revoke all previous sessions (including other devices) and rotate a fresh cookie for this browser.
+    db.delete_user_sessions(current_user["id"])
+    raw_token, token_hash, expires_at = auth.generate_session_token()
+    db.create_session(token_hash=token_hash, user_id=current_user["id"], expires_at=expires_at)
+    auth.set_session_cookie(response, raw_token)
+    return {
+        "changed": True,
+        "message": "Password updated. Other active sessions have been signed out.",
+        "expires_at": expires_at,
+    }
 
 
 @app.get("/api/v1/projects")

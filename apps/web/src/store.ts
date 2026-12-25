@@ -78,6 +78,7 @@ interface AppState {
   login: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string, fullName: string) => Promise<boolean>;
   logout: () => Promise<void>;
+  setUser: (user: AuthUser) => void;
   clearAuthError: () => void;
   clearAuthNotice: () => void;
   init: () => Promise<void>;
@@ -147,6 +148,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   toast: null,
   error: null,
 
+  setUser: (user) => set({ user }),
   clearAuthError: () => set({ authError: null }),
   clearAuthNotice: () => set({ authNotice: null }),
 

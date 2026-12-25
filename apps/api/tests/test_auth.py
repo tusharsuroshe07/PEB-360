@@ -184,3 +184,68 @@ def test_register_login_session_regeneration_logout_and_isolation(isolated_db: P
     with pytest.raises(HTTPException) as exc_after_logout:
         auth.get_current_user(_make_request(cookie_token=tok_alice_2))
     assert exc_after_logout.value.status_code == 401
+
+
+def test_profile_update_and_change_password_revokes_other_sessions(isolated_db: Path):
+    # Register & login on two simulated devices
+    api_main.register(
+        api_main.RegisterRequest(email="carol@example.com", password="OldPassword123!", full_name="Carol"),
+        _make_request(),
+        Response(),
+    )
+    r_dev1, r_dev2 = Response(), Response()
+    api_main.login(api_main.LoginRequest(email="carol@example.com", password="OldPassword123!"), _make_request(), r_dev1)
+    api_main.login(api_main.LoginRequest(email="carol@example.com", password="OldPassword123!"), _make_request(), r_dev2)
+    tok1 = _extract_cookie_token(r_dev1)
+    tok2 = _extract_cookie_token(r_dev2)
+
+    carol = auth.get_current_user(_make_request(cookie_token=tok1))
+    # Update display name
+    prof = api_main.update_profile(api_main.UpdateProfileRequest(full_name="Carol Structural"), current_user=carol)
+    assert prof["user"]["full_name"] == "Carol Structural"
+
+    # Wrong current password rejected
+    with pytest.raises(HTTPException) as exc_wrong:
+        api_main.change_password(
+            api_main.ChangePasswordRequest(current_password="NopePassword!", new_password="NewPassword456!"),
+            _make_request(cookie_token=tok1),
+            Response(),
+            current_user=carol,
+        )
+    assert exc_wrong.value.status_code == 401
+
+    # Valid password change rotates dev1 cookie and immediately revokes dev2
+    r_chg = Response()
+    chg = api_main.change_password(
+        api_main.ChangePasswordRequest(current_password="OldPassword123!", new_password="NewPassword456!"),
+        _make_request(cookie_token=tok1),
+        r_chg,
+        current_user=carol,
+    )
+    assert chg["changed"] is True
+    tok1_new = _extract_cookie_token(r_chg)
+    assert tok1_new != tok1
+
+    with pytest.raises(HTTPException) as exc_old1:
+        auth.get_current_user(_make_request(cookie_token=tok1))
+    assert exc_old1.value.status_code == 401
+    with pytest.raises(HTTPException) as exc_dev2:
+        auth.get_current_user(_make_request(cookie_token=tok2))
+    assert exc_dev2.value.status_code == 401
+
+    assert auth.get_current_user(_make_request(cookie_token=tok1_new))["full_name"] == "Carol Structural"
+
+    # Old password no longer works; new password does
+    with pytest.raises(HTTPException):
+        api_main.login(api_main.LoginRequest(email="carol@example.com", password="OldPassword123!"), _make_request(), Response())
+    r_new = Response()
+    api_main.login(api_main.LoginRequest(email="carol@example.com", password="NewPassword456!"), _make_request(), r_new)
+    assert _extract_cookie_token(r_new)
+
+
+def test_postgres_placeholder_translation(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://peb360:secret@localhost:5432/peb360")
+    assert db.is_postgres() is True
+    assert db._ph("SELECT * FROM users WHERE email = ? AND id = ?") == "SELECT * FROM users WHERE email = %s AND id = %s"
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert db.is_postgres() is False

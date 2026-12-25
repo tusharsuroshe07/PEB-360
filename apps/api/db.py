@@ -1,8 +1,9 @@
-"""SQLite persistence layer for users, sessions, saved projects, and review logs."""
+"""Persistence layer supporting SQLite (local default) and PostgreSQL (via DATABASE_URL)."""
 
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,11 +12,34 @@ from typing import Any
 DB_PATH = Path(__file__).resolve().parents[2] / "data" / "peb_designer.db"
 
 
+class DuplicateEmailError(Exception):
+    """Raised when registering an email address that already exists."""
+
+
+def _database_url() -> str:
+    return os.getenv("DATABASE_URL", "").strip()
+
+
+def is_postgres() -> bool:
+    url = _database_url().lower()
+    return url.startswith("postgresql://") or url.startswith("postgres://")
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def get_conn() -> sqlite3.Connection:
+def _ph(sql: str) -> str:
+    """Translate SQLite '?' placeholders to PostgreSQL '%s' when using Postgres."""
+    return sql.replace("?", "%s") if is_postgres() else sql
+
+
+def get_conn():
+    if is_postgres():
+        import psycopg
+        from psycopg.rows import dict_row
+
+        return psycopg.connect(_database_url(), row_factory=dict_row)
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -26,6 +50,54 @@ def get_conn() -> sqlite3.Connection:
 def init_db() -> None:
     conn = get_conn()
     try:
+        if is_postgres():
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS users (
+                        id SERIAL PRIMARY KEY,
+                        email TEXT NOT NULL UNIQUE,
+                        full_name TEXT NOT NULL DEFAULT '',
+                        password_hash TEXT NOT NULL,
+                        role TEXT NOT NULL DEFAULT 'engineer',
+                        created_at TEXT NOT NULL,
+                        last_login_at TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS sessions (
+                        token_hash TEXT PRIMARY KEY,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        created_at TEXT NOT NULL,
+                        expires_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+                    CREATE TABLE IF NOT EXISTS projects (
+                        id SERIAL PRIMARY KEY,
+                        owner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                        name TEXT NOT NULL,
+                        mode TEXT NOT NULL DEFAULT 'build',
+                        primary_code TEXT NOT NULL DEFAULT 'IS800',
+                        load_code TEXT NOT NULL DEFAULT 'IS800',
+                        status TEXT NOT NULL DEFAULT 'DRAFT',
+                        max_dc DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                        total_steel_mt DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+                        model_json TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_user_id);
+                    CREATE TABLE IF NOT EXISTS review_logs (
+                        id SERIAL PRIMARY KEY,
+                        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                        reviewer_name TEXT NOT NULL DEFAULT 'Engineer',
+                        action TEXT NOT NULL,
+                        note TEXT NOT NULL DEFAULT '',
+                        created_at TEXT NOT NULL
+                    );
+                    """
+                )
+            conn.commit()
+            return
+
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -75,7 +147,6 @@ def init_db() -> None:
             );
             """
         )
-        # Safe idempotent migration for pre-auth SQLite databases
         proj_cols = {r[1] for r in conn.execute("PRAGMA table_info(projects)").fetchall()}
         if "owner_user_id" not in proj_cols:
             conn.execute("ALTER TABLE projects ADD COLUMN owner_user_id INTEGER;")
@@ -91,14 +162,37 @@ def create_user(email: str, full_name: str, password_hash: str, role: str = "eng
     conn = get_conn()
     now = _now_iso()
     try:
-        cur = conn.execute(
-            """
-            INSERT INTO users (email, full_name, password_hash, role, created_at, last_login_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (email, full_name.strip(), password_hash, role, now, now),
-        )
-        conn.commit()
+        if is_postgres():
+            try:
+                row = conn.execute(
+                    _ph(
+                        """
+                        INSERT INTO users (email, full_name, password_hash, role, created_at, last_login_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        RETURNING id, email, full_name, role, created_at, last_login_at
+                        """
+                    ),
+                    (email, full_name.strip(), password_hash, role, now, now),
+                ).fetchone()
+                conn.commit()
+                return dict(row)
+            except Exception as exc:
+                conn.rollback()
+                if exc.__class__.__name__ == "UniqueViolation":
+                    raise DuplicateEmailError(email) from exc
+                raise
+
+        try:
+            cur = conn.execute(
+                """
+                INSERT INTO users (email, full_name, password_hash, role, created_at, last_login_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (email, full_name.strip(), password_hash, role, now, now),
+            )
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            raise DuplicateEmailError(email) from exc
         row = conn.execute(
             "SELECT id, email, full_name, role, created_at, last_login_at FROM users WHERE id = ?",
             (cur.lastrowid,),
@@ -112,7 +206,7 @@ def get_user_by_email(email: str) -> dict[str, Any] | None:
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT id, email, full_name, password_hash, role, created_at, last_login_at FROM users WHERE email = ?",
+            _ph("SELECT id, email, full_name, password_hash, role, created_at, last_login_at FROM users WHERE email = ?"),
             (email,),
         ).fetchone()
         return dict(row) if row else None
@@ -120,10 +214,51 @@ def get_user_by_email(email: str) -> dict[str, Any] | None:
         conn.close()
 
 
+def get_user_by_id(user_id: int) -> dict[str, Any] | None:
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            _ph("SELECT id, email, full_name, password_hash, role, created_at, last_login_at FROM users WHERE id = ?"),
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def update_user_profile(user_id: int, full_name: str) -> dict[str, Any] | None:
+    conn = get_conn()
+    try:
+        conn.execute(
+            _ph("UPDATE users SET full_name = ? WHERE id = ?"),
+            (full_name.strip(), user_id),
+        )
+        conn.commit()
+        row = conn.execute(
+            _ph("SELECT id, email, full_name, role, created_at, last_login_at FROM users WHERE id = ?"),
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def update_user_password(user_id: int, new_password_hash: str) -> None:
+    conn = get_conn()
+    try:
+        conn.execute(
+            _ph("UPDATE users SET password_hash = ? WHERE id = ?"),
+            (new_password_hash, user_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def update_last_login(user_id: int) -> None:
     conn = get_conn()
     try:
-        conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (_now_iso(), user_id))
+        conn.execute(_ph("UPDATE users SET last_login_at = ? WHERE id = ?"), (_now_iso(), user_id))
         conn.commit()
     finally:
         conn.close()
@@ -133,9 +268,9 @@ def create_session(token_hash: str, user_id: int, expires_at: str) -> None:
     conn = get_conn()
     now = _now_iso()
     try:
-        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+        conn.execute(_ph("DELETE FROM sessions WHERE expires_at <= ?"), (now,))
         conn.execute(
-            "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            _ph("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)"),
             (token_hash, user_id, now, expires_at),
         )
         conn.commit()
@@ -148,18 +283,20 @@ def get_session_user(token_hash: str) -> dict[str, Any] | None:
     now = _now_iso()
     try:
         row = conn.execute(
-            """
-            SELECT u.id, u.email, u.full_name, u.role, u.created_at, s.expires_at
-            FROM sessions s
-            JOIN users u ON u.id = s.user_id
-            WHERE s.token_hash = ?
-            """,
+            _ph(
+                """
+                SELECT u.id, u.email, u.full_name, u.role, u.created_at, s.expires_at
+                FROM sessions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.token_hash = ?
+                """
+            ),
             (token_hash,),
         ).fetchone()
         if not row:
             return None
         if row["expires_at"] <= now:
-            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+            conn.execute(_ph("DELETE FROM sessions WHERE token_hash = ?"), (token_hash,))
             conn.commit()
             return None
         return dict(row)
@@ -170,8 +307,24 @@ def get_session_user(token_hash: str) -> dict[str, Any] | None:
 def delete_session(token_hash: str) -> None:
     conn = get_conn()
     try:
-        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+        conn.execute(_ph("DELETE FROM sessions WHERE token_hash = ?"), (token_hash,))
         conn.commit()
+    finally:
+        conn.close()
+
+
+def delete_user_sessions(user_id: int, keep_token_hash: str | None = None) -> int:
+    conn = get_conn()
+    try:
+        if keep_token_hash:
+            cur = conn.execute(
+                _ph("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?"),
+                (user_id, keep_token_hash),
+            )
+        else:
+            cur = conn.execute(_ph("DELETE FROM sessions WHERE user_id = ?"), (user_id,))
+        conn.commit()
+        return cur.rowcount or 0
     finally:
         conn.close()
 
@@ -182,12 +335,14 @@ def list_projects(owner_user_id: int) -> list[dict[str, Any]]:
     conn = get_conn()
     try:
         rows = conn.execute(
-            """
-            SELECT id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, created_at, updated_at
-            FROM projects
-            WHERE owner_user_id = ?
-            ORDER BY updated_at DESC
-            """,
+            _ph(
+                """
+                SELECT id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, created_at, updated_at
+                FROM projects
+                WHERE owner_user_id = ?
+                ORDER BY updated_at DESC
+                """
+            ),
             (owner_user_id,),
         ).fetchall()
         return [dict(r) for r in rows]
@@ -213,25 +368,41 @@ def save_project(
     try:
         if project_id is not None:
             existing = conn.execute(
-                "SELECT id FROM projects WHERE id = ? AND owner_user_id = ?",
+                _ph("SELECT id FROM projects WHERE id = ? AND owner_user_id = ?"),
                 (project_id, owner_user_id),
             ).fetchone()
             if existing:
                 conn.execute(
-                    """
-                    UPDATE projects
-                    SET name = ?, mode = ?, primary_code = ?, load_code = ?, status = ?,
-                        max_dc = ?, total_steel_mt = ?, model_json = ?, updated_at = ?
-                    WHERE id = ? AND owner_user_id = ?
-                    """,
+                    _ph(
+                        """
+                        UPDATE projects
+                        SET name = ?, mode = ?, primary_code = ?, load_code = ?, status = ?,
+                            max_dc = ?, total_steel_mt = ?, model_json = ?, updated_at = ?
+                        WHERE id = ? AND owner_user_id = ?
+                        """
+                    ),
                     (name, mode, primary_code, load_code, status, max_dc, total_steel_mt, raw, now, project_id, owner_user_id),
                 )
                 conn.commit()
                 row = conn.execute(
-                    "SELECT id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, created_at, updated_at FROM projects WHERE id = ? AND owner_user_id = ?",
+                    _ph("SELECT id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, created_at, updated_at FROM projects WHERE id = ? AND owner_user_id = ?"),
                     (project_id, owner_user_id),
                 ).fetchone()
                 return dict(row)
+
+        if is_postgres():
+            row = conn.execute(
+                _ph(
+                    """
+                    INSERT INTO projects (owner_user_id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, model_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    RETURNING id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, created_at, updated_at
+                    """
+                ),
+                (owner_user_id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, raw, now, now),
+            ).fetchone()
+            conn.commit()
+            return dict(row)
 
         cur = conn.execute(
             """
@@ -254,7 +425,7 @@ def get_project_detail(project_id: int, owner_user_id: int) -> dict[str, Any] | 
     conn = get_conn()
     try:
         row = conn.execute(
-            "SELECT * FROM projects WHERE id = ? AND owner_user_id = ?",
+            _ph("SELECT * FROM projects WHERE id = ? AND owner_user_id = ?"),
             (project_id, owner_user_id),
         ).fetchone()
         if not row:
@@ -262,7 +433,7 @@ def get_project_detail(project_id: int, owner_user_id: int) -> dict[str, Any] | 
         d = dict(row)
         d["model"] = json.loads(d.pop("model_json"))
         logs = conn.execute(
-            "SELECT id, reviewer_name, action, note, created_at FROM review_logs WHERE project_id = ? ORDER BY created_at DESC",
+            _ph("SELECT id, reviewer_name, action, note, created_at FROM review_logs WHERE project_id = ? ORDER BY created_at DESC"),
             (project_id,),
         ).fetchall()
         d["review_logs"] = [dict(l) for l in logs]
@@ -275,11 +446,11 @@ def delete_project(project_id: int, owner_user_id: int) -> bool:
     conn = get_conn()
     try:
         cur = conn.execute(
-            "DELETE FROM projects WHERE id = ? AND owner_user_id = ?",
+            _ph("DELETE FROM projects WHERE id = ? AND owner_user_id = ?"),
             (project_id, owner_user_id),
         )
         conn.commit()
-        return cur.rowcount > 0
+        return (cur.rowcount or 0) > 0
     finally:
         conn.close()
 
@@ -295,16 +466,30 @@ def add_review_log(
     now = _now_iso()
     try:
         row = conn.execute(
-            "SELECT id FROM projects WHERE id = ? AND owner_user_id = ?",
+            _ph("SELECT id FROM projects WHERE id = ? AND owner_user_id = ?"),
             (project_id, owner_user_id),
         ).fetchone()
         if not row:
             return None
         new_status = "APPROVED" if action == "APPROVED" else "REVISE"
         conn.execute(
-            "UPDATE projects SET status = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?",
+            _ph("UPDATE projects SET status = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?"),
             (new_status, now, project_id, owner_user_id),
         )
+        if is_postgres():
+            out = conn.execute(
+                _ph(
+                    """
+                    INSERT INTO review_logs (project_id, reviewer_name, action, note, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    RETURNING id, reviewer_name, action, note, created_at
+                    """
+                ),
+                (project_id, reviewer_name, action, note.strip(), now),
+            ).fetchone()
+            conn.commit()
+            return dict(out)
+
         cur = conn.execute(
             "INSERT INTO review_logs (project_id, reviewer_name, action, note, created_at) VALUES (?, ?, ?, ?, ?)",
             (project_id, reviewer_name, action, note.strip(), now),

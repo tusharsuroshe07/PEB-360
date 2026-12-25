@@ -34,10 +34,12 @@
 - 25-step **Undo / Redo** (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`), clickable analysis notice diagnostics, 1-click **My Saved Projects** switcher (with unsaved-change `Save*` / `Save & Switch` protection and clean default view reset on project switch), and a **My Projects** drawer with **`+ New Project`**, Search, Duplicate, Update/Save As New, Open, Delete, and Approve/Revise review history.
 
 ### Authentication & Accounts
-- **Email + Password Auth (`apps/api/auth.py`, `AuthPage.tsx`)**: Create Account (`POST /api/v1/auth/register`), explicit Sign In (`POST /api/v1/auth/login` — registration does **not** auto-login), Logout (`POST /api/v1/auth/logout`), and session check (`GET /api/v1/auth/me`).
-- **Security**: Salted `scrypt` password hashing with constant-time verification, opaque server-side sessions (only SHA-256 token hashes stored in SQLite), `HttpOnly; SameSite=Lax` cookie (`peb360_session`), session ID regeneration on login, immediate DB revocation on logout, and sliding-window rate limiting on login/register.
+- **Email + Password Auth (`apps/api/auth.py`, `AuthPage.tsx`, `AccountModal.tsx`)**: Create Account (`POST /api/v1/auth/register`), explicit Sign In (`POST /api/v1/auth/login` — registration does **not** auto-login), Logout (`POST /api/v1/auth/logout`), session check (`GET /api/v1/auth/me`), **Update Profile** (`PATCH /api/v1/auth/profile`), and **Change Password** (`POST /api/v1/auth/change-password` — verifies old password, rotates cookie & revokes all other active sessions).
+- **Security**: Salted `scrypt` password hashing with constant-time verification, opaque server-side sessions (only SHA-256 token hashes stored in DB), `HttpOnly; SameSite=Lax` cookie (`peb360_session`), session ID regeneration on login, immediate DB revocation on logout, and sliding-window rate limiting on auth routes.
+- **Database Support**: Defaults to local SQLite (`data/peb_designer.db`); automatically switches to **PostgreSQL** (`psycopg[binary]`) when `DATABASE_URL=postgresql://...` is set.
 - **Project Isolation**: Saved projects (`/api/v1/projects*`) require authentication and are scoped strictly by `owner_user_id`.
 - **Optional Environment Variables**:
+  - `DATABASE_URL` — PostgreSQL connection string (leave unset for SQLite).
   - `COOKIE_SECURE=true` — enable for production HTTPS deployments (defaults to `false` for local HTTP).
   - `CORS_ORIGINS` — comma-separated allowed origins (defaults to local Vite/Docker origins).
   - `SESSION_TTL_DAYS` — session lifetime in days (defaults to `7`).
@@ -80,7 +82,7 @@ peb-designer/
 │   │   └── validation/      # Analytical structural benchmark suite
 │   └── tests/               # pytest suite (64 tests)
 ├── apps/api/                # FastAPI REST API wrapping peb_core (auth, sessions, projects)
-│   └── tests/               # Auth & ownership isolation tests (2 tests)
+│   └── tests/               # Auth, profile, password & Postgres adapter tests (4 tests)
 ├── apps/web/                # React 18 + TypeScript + Vite + Tailwind + Three.js UI
 ├── Dockerfile.api
 ├── Dockerfile.web
@@ -103,7 +105,7 @@ python -m venv .venv
 pip install -e packages/peb_core -r apps/api/requirements.txt
 pip install pytest
 
-# Run tests (66/66: 64 core + 2 auth API)
+# Run tests (68/68: 64 core + 4 auth/account API)
 python -m pytest packages/peb_core/tests apps/api/tests
 
 # Start API server (http://127.0.0.1:8000, Swagger docs at /docs)

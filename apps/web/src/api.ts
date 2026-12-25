@@ -84,6 +84,28 @@ export async function logoutApi(): Promise<void> {
   await checkRes(res, true);
 }
 
+export async function updateProfileApi(full_name: string): Promise<AuthUser> {
+  const res = await fetch(`${BASE}/auth/profile`, {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ full_name }),
+  });
+  const data = await checkRes<AuthResponse>(res);
+  return data.user;
+}
+
+export async function changePasswordApi(current_password: string, new_password: string): Promise<string> {
+  const res = await fetch(`${BASE}/auth/change-password`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ current_password, new_password }),
+  });
+  const data = await checkRes<{ changed: boolean; message: string }>(res, true);
+  return data.message;
+}
+
 export async function listProjectsApi(): Promise<SavedProjectSummary[]> {
   const res = await fetch(`${BASE}/projects`, { credentials: 'same-origin' });
   return checkRes<SavedProjectSummary[]>(res);

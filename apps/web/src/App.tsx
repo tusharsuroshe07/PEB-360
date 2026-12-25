@@ -24,6 +24,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { downloadExport, downloadQuotePdfApi, importStaadApi } from './api';
+import { AccountModal } from './components/AccountModal';
 import { AuthPage } from './components/AuthPage';
 import { InspectorPanel } from './components/InspectorPanel';
 import { ProjectsDrawer } from './components/ProjectsDrawer';
@@ -60,6 +61,7 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [projectsMode, setProjectsMode] = useState<'list' | 'create'>('list');
+  const [accountOpen, setAccountOpen] = useState(false);
   const [unitSys, setUnitSys] = useState<'SI' | 'US'>('SI');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const staadInputRef = useRef<HTMLInputElement>(null);
@@ -395,13 +397,14 @@ export default function App() {
 
           <div className="h-5 w-px bg-slate-700 mx-0.5" />
 
-          <div
-            className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded bg-slate-800/80 border border-slate-700 text-[11px] text-slate-200 max-w-[140px]"
-            title={user.email}
+          <button
+            onClick={() => setAccountOpen(true)}
+            className="hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded bg-slate-800/80 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-200 max-w-[140px] transition"
+            title={`Account settings (${user.email})`}
           >
             <UserIcon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span className="truncate">{user.full_name || user.email}</span>
-          </div>
+          </button>
           <button
             onClick={() => void logout()}
             title={`Sign out (${user.email})`}
@@ -429,6 +432,7 @@ export default function App() {
       </div>
 
       <ProjectsDrawer open={projectsOpen} initialMode={projectsMode} onClose={() => setProjectsOpen(false)} />
+      <AccountModal open={accountOpen} onClose={() => setAccountOpen(false)} />
     </div>
   );
 }
