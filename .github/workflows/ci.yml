@@ -48,3 +48,62 @@ jobs:
 
       - name: Type-check and build
         run: npm run build
+
+  e2e-playwright:
+    name: E2E Playwright smoke
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-build]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e packages/peb_core -r apps/api/requirements.txt
+
+      - name: Install frontend dependencies
+        working-directory: apps/web
+        run: npm ci
+
+      - name: Install Playwright & Chromium
+        working-directory: e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Start API and Vite dev servers & run E2E smoke test
+        env:
+          PYTHONPATH: .
+        run: |
+          uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 &
+          API_PID=$!
+          (cd apps/web && npm run dev -- --host 127.0.0.1 --port 5173) &
+          WEB_PID=$!
+          trap "kill $API_PID $WEB_PID 2>/dev/null || true" EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/api/v1/health > /dev/null && curl -sf http://127.0.0.1:5173/ > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          (cd e2e && npx playwright test)
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/playwright-report/
+          retention-days: 7

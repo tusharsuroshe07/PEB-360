@@ -147,7 +147,9 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build
 
 ## Current Roadmap / Known Gaps
 - Cross-check exported `.std` models against commercial STAAD.Pro / SAP2000 runs and document parity deltas.
-- Add automated Playwright E2E checks in CI and production PostgreSQL hosting deployment.
+- Production cloud deployment (PostgreSQL hosting + HTTPS `COOKIE_SECURE=true` + `CORS_ORIGINS`).
+
+Automated CI (`.github/workflows/ci.yml`) runs backend `pytest` (**68/68**), frontend `tsc && vite build`, and a headless Chromium **Playwright E2E smoke test** (`e2e/smoke.spec.ts`) on every push and PR to `main`.
 
 ---
 
