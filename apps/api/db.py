@@ -60,9 +60,19 @@ def init_db() -> None:
                         full_name TEXT NOT NULL DEFAULT '',
                         password_hash TEXT NOT NULL,
                         role TEXT NOT NULL DEFAULT 'engineer',
+                        company_name TEXT NOT NULL DEFAULT '',
+                        company_address TEXT NOT NULL DEFAULT '',
+                        company_contact TEXT NOT NULL DEFAULT '',
+                        company_footer TEXT NOT NULL DEFAULT '',
+                        company_logo_data_url TEXT NOT NULL DEFAULT '',
                         created_at TEXT NOT NULL,
                         last_login_at TEXT
                     );
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS company_name TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS company_address TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS company_contact TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS company_footer TEXT NOT NULL DEFAULT '';
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS company_logo_data_url TEXT NOT NULL DEFAULT '';
                     CREATE TABLE IF NOT EXISTS sessions (
                         token_hash TEXT PRIMARY KEY,
                         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -106,6 +116,11 @@ def init_db() -> None:
                 full_name TEXT NOT NULL DEFAULT '',
                 password_hash TEXT NOT NULL,
                 role TEXT NOT NULL DEFAULT 'engineer',
+                company_name TEXT NOT NULL DEFAULT '',
+                company_address TEXT NOT NULL DEFAULT '',
+                company_contact TEXT NOT NULL DEFAULT '',
+                company_footer TEXT NOT NULL DEFAULT '',
+                company_logo_data_url TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL,
                 last_login_at TEXT
             );
@@ -147,6 +162,10 @@ def init_db() -> None:
             );
             """
         )
+        user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        for col in ("company_name", "company_address", "company_contact", "company_footer", "company_logo_data_url"):
+            if col not in user_cols:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT NOT NULL DEFAULT '';")
         proj_cols = {r[1] for r in conn.execute("PRAGMA table_info(projects)").fetchall()}
         if "owner_user_id" not in proj_cols:
             conn.execute("ALTER TABLE projects ADD COLUMN owner_user_id INTEGER;")
@@ -158,6 +177,12 @@ def init_db() -> None:
 
 # ---- Users & Sessions ----
 
+_USER_PUBLIC_COLS = (
+    "id, email, full_name, role, company_name, company_address, "
+    "company_contact, company_footer, company_logo_data_url, created_at, last_login_at"
+)
+
+
 def create_user(email: str, full_name: str, password_hash: str, role: str = "engineer") -> dict[str, Any]:
     conn = get_conn()
     now = _now_iso()
@@ -166,10 +191,10 @@ def create_user(email: str, full_name: str, password_hash: str, role: str = "eng
             try:
                 row = conn.execute(
                     _ph(
-                        """
+                        f"""
                         INSERT INTO users (email, full_name, password_hash, role, created_at, last_login_at)
                         VALUES (?, ?, ?, ?, ?, ?)
-                        RETURNING id, email, full_name, role, created_at, last_login_at
+                        RETURNING {_USER_PUBLIC_COLS}
                         """
                     ),
                     (email, full_name.strip(), password_hash, role, now, now),
@@ -194,7 +219,7 @@ def create_user(email: str, full_name: str, password_hash: str, role: str = "eng
         except sqlite3.IntegrityError as exc:
             raise DuplicateEmailError(email) from exc
         row = conn.execute(
-            "SELECT id, email, full_name, role, created_at, last_login_at FROM users WHERE id = ?",
+            f"SELECT {_USER_PUBLIC_COLS} FROM users WHERE id = ?",
             (cur.lastrowid,),
         ).fetchone()
         return dict(row)
@@ -206,7 +231,7 @@ def get_user_by_email(email: str) -> dict[str, Any] | None:
     conn = get_conn()
     try:
         row = conn.execute(
-            _ph("SELECT id, email, full_name, password_hash, role, created_at, last_login_at FROM users WHERE email = ?"),
+            _ph(f"SELECT {_USER_PUBLIC_COLS}, password_hash FROM users WHERE email = ?"),
             (email,),
         ).fetchone()
         return dict(row) if row else None
@@ -218,7 +243,7 @@ def get_user_by_id(user_id: int) -> dict[str, Any] | None:
     conn = get_conn()
     try:
         row = conn.execute(
-            _ph("SELECT id, email, full_name, password_hash, role, created_at, last_login_at FROM users WHERE id = ?"),
+            _ph(f"SELECT {_USER_PUBLIC_COLS}, password_hash FROM users WHERE id = ?"),
             (user_id,),
         ).fetchone()
         return dict(row) if row else None
@@ -235,7 +260,45 @@ def update_user_profile(user_id: int, full_name: str) -> dict[str, Any] | None:
         )
         conn.commit()
         row = conn.execute(
-            _ph("SELECT id, email, full_name, role, created_at, last_login_at FROM users WHERE id = ?"),
+            _ph(f"SELECT {_USER_PUBLIC_COLS} FROM users WHERE id = ?"),
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def update_user_branding(
+    user_id: int,
+    company_name: str,
+    company_address: str,
+    company_contact: str,
+    company_footer: str,
+    company_logo_data_url: str,
+) -> dict[str, Any] | None:
+    conn = get_conn()
+    try:
+        conn.execute(
+            _ph(
+                """
+                UPDATE users
+                SET company_name = ?, company_address = ?, company_contact = ?,
+                    company_footer = ?, company_logo_data_url = ?
+                WHERE id = ?
+                """
+            ),
+            (
+                company_name.strip(),
+                company_address.strip(),
+                company_contact.strip(),
+                company_footer.strip(),
+                company_logo_data_url,
+                user_id,
+            ),
+        )
+        conn.commit()
+        row = conn.execute(
+            _ph(f"SELECT {_USER_PUBLIC_COLS} FROM users WHERE id = ?"),
             (user_id,),
         ).fetchone()
         return dict(row) if row else None
@@ -285,7 +348,9 @@ def get_session_user(token_hash: str) -> dict[str, Any] | None:
         row = conn.execute(
             _ph(
                 """
-                SELECT u.id, u.email, u.full_name, u.role, u.created_at, s.expires_at
+                SELECT u.id, u.email, u.full_name, u.role, u.company_name, u.company_address,
+                       u.company_contact, u.company_footer, u.company_logo_data_url,
+                       u.created_at, s.expires_at
                 FROM sessions s
                 JOIN users u ON u.id = s.user_id
                 WHERE s.token_hash = ?
@@ -438,6 +503,61 @@ def get_project_detail(project_id: int, owner_user_id: int) -> dict[str, Any] | 
         ).fetchall()
         d["review_logs"] = [dict(l) for l in logs]
         return d
+    finally:
+        conn.close()
+
+
+def update_project_details(
+    project_id: int,
+    owner_user_id: int,
+    name: str,
+    client: str,
+    location: str,
+    engineer: str,
+) -> dict[str, Any] | None:
+    """Update project metadata (name, client, location, engineer) without re-running analysis."""
+    conn = get_conn()
+    now = _now_iso()
+    clean_name = name.strip()
+    try:
+        row = conn.execute(
+            _ph("SELECT id, model_json FROM projects WHERE id = ? AND owner_user_id = ?"),
+            (project_id, owner_user_id),
+        ).fetchone()
+        if not row:
+            return None
+        model_dict = json.loads(row["model_json"])
+        meta = model_dict.setdefault("meta", {})
+        meta["name"] = clean_name
+        meta["client"] = client.strip()
+        meta["location"] = location.strip()
+        meta["engineer"] = engineer.strip()
+        conn.execute(
+            _ph(
+                """
+                UPDATE projects
+                SET name = ?, model_json = ?, updated_at = ?
+                WHERE id = ? AND owner_user_id = ?
+                """
+            ),
+            (clean_name, json.dumps(model_dict), now, project_id, owner_user_id),
+        )
+        conn.commit()
+        updated = conn.execute(
+            _ph(
+                """
+                SELECT id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, created_at, updated_at
+                FROM projects
+                WHERE id = ? AND owner_user_id = ?
+                """
+            ),
+            (project_id, owner_user_id),
+        ).fetchone()
+        if not updated:
+            return None
+        out = dict(updated)
+        out["model"] = model_dict
+        return out
     finally:
         conn.close()
 

@@ -90,6 +90,14 @@ class UpdateProfileRequest(BaseModel):
     full_name: str = Field(min_length=1, max_length=80)
 
 
+class UpdateBrandingRequest(BaseModel):
+    company_name: str = Field(default="", max_length=120)
+    company_address: str = Field(default="", max_length=220)
+    company_contact: str = Field(default="", max_length=160)
+    company_footer: str = Field(default="", max_length=180)
+    company_logo_data_url: str = Field(default="", max_length=800_000)
+
+
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=1, max_length=128)
@@ -100,6 +108,13 @@ class SaveProjectRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     mode: Literal["build", "check"] = "build"
     model: ProjectModel
+
+
+class UpdateProjectDetailsRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    client: str = Field(default="", max_length=120)
+    location: str = Field(default="", max_length=160)
+    engineer: str = Field(default="", max_length=100)
 
 
 class ReviewRequest(BaseModel):
@@ -194,6 +209,25 @@ def update_profile(
     return {"user": auth.public_user_dict(updated)}
 
 
+@app.patch("/api/v1/auth/branding")
+def update_branding(
+    req: UpdateBrandingRequest,
+    current_user: dict = Depends(auth.get_current_user),
+) -> dict:
+    norm_logo = auth.validate_and_normalize_logo(req.company_logo_data_url)
+    updated = db.update_user_branding(
+        user_id=current_user["id"],
+        company_name=req.company_name,
+        company_address=req.company_address,
+        company_contact=req.company_contact,
+        company_footer=req.company_footer,
+        company_logo_data_url=norm_logo,
+    )
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    return {"user": auth.public_user_dict(updated)}
+
+
 @app.post("/api/v1/auth/change-password")
 def change_password(
     req: ChangePasswordRequest,
@@ -256,6 +290,28 @@ def get_project(project_id: int, current_user: dict = Depends(auth.get_current_u
     if not proj:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
     return proj
+
+
+@app.patch("/api/v1/projects/{project_id}")
+def update_project_details(
+    project_id: int,
+    req: UpdateProjectDetailsRequest,
+    current_user: dict = Depends(auth.get_current_user),
+) -> dict:
+    clean_name = req.name.strip()
+    if not clean_name:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Project name cannot be empty.")
+    updated = db.update_project_details(
+        project_id=project_id,
+        owner_user_id=current_user["id"],
+        name=clean_name,
+        client=req.client,
+        location=req.location,
+        engineer=req.engineer,
+    )
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
+    return updated
 
 
 @app.delete("/api/v1/projects/{project_id}")
@@ -546,9 +602,10 @@ def export_ifc_endpoint(model: ProjectModel) -> Response:
 
 
 @app.post("/api/v1/exports/report")
-def export_report(model: ProjectModel) -> Response:
+def export_report(model: ProjectModel, request: Request) -> Response:
+    branding = auth.branding_dict_from_user(auth.get_optional_user(request))
     res = analyze_model(model, compute_buckling=True)
-    data = export_pdf_report(model, res)
+    data = export_pdf_report(model, res, branding=branding)
     fname = _safe_filename(model.meta.name + "_CalcReport", "pdf")
     return Response(
         content=data,
@@ -664,7 +721,8 @@ class QuotePdfRequest(BaseModel):
 
 
 @app.post("/api/v1/exports/quote-pdf")
-def export_quote_pdf_endpoint(req: QuotePdfRequest) -> Response:
+def export_quote_pdf_endpoint(req: QuotePdfRequest, request: Request) -> Response:
+    branding = auth.branding_dict_from_user(auth.get_optional_user(request))
     # Full analysis is required so full_bom, accessories, connections & foundation appear accurately.
     res = analyze_model(req.model, compute_buckling=False, fast_mode=False)
     nesting = compute_plate_nesting(
@@ -673,7 +731,13 @@ def export_quote_pdf_endpoint(req: QuotePdfRequest) -> Response:
         stock_length_mm=req.stock_length_mm,
         density_kg_m3=req.model.meta.steel_grade.density_kg_m3,
     )
-    data = export_quote_pdf(req.model, res, nesting=nesting, snapshot_data_url=req.snapshot_data_url)
+    data = export_quote_pdf(
+        req.model,
+        res,
+        nesting=nesting,
+        snapshot_data_url=req.snapshot_data_url,
+        branding=branding,
+    )
     fname = _safe_filename(req.model.meta.name + "_Quotation", "pdf")
     return Response(
         content=data,

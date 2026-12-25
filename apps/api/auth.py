@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import io
 import os
 import re
 import secrets
@@ -136,14 +137,95 @@ def clear_session_cookie(response: Response) -> None:
     )
 
 
+_MAX_LOGO_BYTES = 512 * 1024  # 512 KB raw decoded limit
+_ALLOWED_LOGO_PREFIXES = (
+    "data:image/png;base64,",
+    "data:image/jpeg;base64,",
+    "data:image/jpg;base64,",
+    "data:image/webp;base64,",
+)
+
+
+def validate_and_normalize_logo(data_url: str) -> str:
+    """Validate an uploaded raster logo data URL and normalize it to a compact PNG data URL."""
+    raw = (data_url or "").strip()
+    if not raw:
+        return ""
+    lower = raw.lower()
+    if not any(lower.startswith(p) for p in _ALLOWED_LOGO_PREFIXES):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Logo must be a PNG, JPG, or WebP image.",
+        )
+    b64_part = raw.split(",", 1)[1]
+    try:
+        img_bytes = base64.b64decode(b64_part, validate=True)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid image encoding.",
+        )
+    if len(img_bytes) == 0 or len(img_bytes) > _MAX_LOGO_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Logo image must be 512 KB or smaller.",
+        )
+    try:
+        from PIL import Image as PILImage
+
+        pil_img = PILImage.open(io.BytesIO(img_bytes))
+        if pil_img.format not in ("PNG", "JPEG", "WEBP"):
+            raise ValueError("Unsupported image format")
+        pil_img.load()
+        if pil_img.mode not in ("RGB", "RGBA"):
+            pil_img = pil_img.convert("RGBA" if "A" in pil_img.mode else "RGB")
+        pil_img.thumbnail((480, 180))
+        out = io.BytesIO()
+        pil_img.save(out, format="PNG", optimize=True)
+        norm_b64 = base64.b64encode(out.getvalue()).decode("ascii")
+        return f"data:image/png;base64,{norm_b64}"
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Could not read logo image. Please upload a valid PNG, JPG, or WebP file.",
+        )
+
+
+def branding_dict_from_user(user: dict[str, Any] | None) -> dict[str, str] | None:
+    if not user:
+        return None
+    b = {
+        "company_name": str(user.get("company_name") or "").strip(),
+        "company_address": str(user.get("company_address") or "").strip(),
+        "company_contact": str(user.get("company_contact") or "").strip(),
+        "company_footer": str(user.get("company_footer") or "").strip(),
+        "company_logo_data_url": str(user.get("company_logo_data_url") or "").strip(),
+    }
+    return b if any(b.values()) else None
+
+
 def public_user_dict(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": row["id"],
         "email": row["email"],
         "full_name": row["full_name"],
         "role": row["role"],
+        "company_name": row.get("company_name") or "",
+        "company_address": row.get("company_address") or "",
+        "company_contact": row.get("company_contact") or "",
+        "company_footer": row.get("company_footer") or "",
+        "company_logo_data_url": row.get("company_logo_data_url") or "",
         "created_at": row["created_at"],
     }
+
+
+def get_optional_user(request: Request) -> dict[str, Any] | None:
+    raw_token = extract_session_token(request)
+    if not raw_token:
+        return None
+    return db.get_session_user(hash_token(raw_token))
 
 
 def get_current_user(request: Request) -> dict[str, Any]:

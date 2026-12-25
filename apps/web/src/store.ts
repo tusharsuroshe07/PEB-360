@@ -12,7 +12,9 @@ import {
   registerApi,
   saveProjectApi,
   setUnauthorizedHandler,
+  updateProjectDetailsApi,
 } from './api';
+import type { ProjectDetailsPayload } from './api';
 import type {
   AnalysisResult,
   AuthUser,
@@ -88,6 +90,7 @@ interface AppState {
   createNewProject: (input: NewProjectInput) => Promise<void>;
   saveCurrentProject: (nameOverride?: string) => Promise<void>;
   saveProjectAsNew: (name: string) => Promise<void>;
+  updateProjectDetails: (projectId: number | null, details: ProjectDetailsPayload) => Promise<void>;
   duplicateSavedProject: (id: number) => Promise<void>;
   setProjects: (projects: SavedProjectSummary[]) => void;
   updateModel: (updater: (m: ProjectModel) => ProjectModel) => void;
@@ -438,6 +441,51 @@ export const useAppStore = create<AppState>((set, get) => ({
       setTimeout(() => set({ toast: null }), 2800);
     } catch (e) {
       set({ error: e instanceof Error ? e.message : 'Save failed', saving: false });
+    }
+  },
+
+  updateProjectDetails: async (projectId, details) => {
+    const clean: ProjectDetailsPayload = {
+      name: details.name.trim(),
+      client: details.client.trim(),
+      location: details.location.trim(),
+      engineer: details.engineer.trim(),
+    };
+    if (!clean.name) throw new Error('Project name cannot be empty.');
+    const curModel = get().model;
+    const curId = get().currentProjectId;
+
+    if (projectId === null) {
+      if (!curModel) return;
+      set({
+        model: { ...curModel, meta: { ...curModel.meta, ...clean } },
+        toast: 'Project details updated',
+      });
+      setTimeout(() => set({ toast: null }), 2500);
+      return;
+    }
+
+    set({ saving: true, error: null, toast: null });
+    try {
+      await updateProjectDetailsApi(projectId, clean);
+      const projects = await listProjectsApi();
+      const nextModel =
+        curModel && curId === projectId
+          ? { ...curModel, meta: { ...curModel.meta, ...clean } }
+          : curModel;
+      set({
+        model: nextModel,
+        projects,
+        saving: false,
+        toast: `Updated "${clean.name}"`,
+      });
+      setTimeout(() => set({ toast: null }), 2500);
+    } catch (e) {
+      set({
+        error: e instanceof Error ? e.message : 'Failed to update project details',
+        saving: false,
+      });
+      throw e;
     }
   },
 

@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck, User, X } from 'lucide-react';
-import { changePasswordApi, updateProfileApi } from '../api';
+import React, { useEffect, useRef, useState } from 'react';
+import { Building2, CheckCircle2, Eye, EyeOff, KeyRound, ShieldCheck, Trash2, Upload, User, X } from 'lucide-react';
+import { changePasswordApi, updateBrandingApi, updateProfileApi } from '../api';
 import { useAppStore } from '../store';
 
 interface Props {
@@ -10,8 +10,13 @@ interface Props {
 
 export const AccountModal: React.FC<Props> = ({ open, onClose }) => {
   const { user, setUser } = useAppStore();
-  const [tab, setTab] = useState<'profile' | 'security'>('profile');
+  const [tab, setTab] = useState<'profile' | 'branding' | 'security'>('profile');
   const [fullName, setFullName] = useState('');
+  const [companyName, setCompanyName] = useState('');
+  const [companyAddress, setCompanyAddress] = useState('');
+  const [companyContact, setCompanyContact] = useState('');
+  const [companyFooter, setCompanyFooter] = useState('');
+  const [companyLogo, setCompanyLogo] = useState('');
   const [currentPw, setCurrentPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
@@ -19,10 +24,16 @@ export const AccountModal: React.FC<Props> = ({ open, onClose }) => {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open && user) {
       setFullName(user.full_name || '');
+      setCompanyName(user.company_name || '');
+      setCompanyAddress(user.company_address || '');
+      setCompanyContact(user.company_contact || '');
+      setCompanyFooter(user.company_footer || '');
+      setCompanyLogo(user.company_logo_data_url || '');
       setCurrentPw('');
       setNewPw('');
       setConfirmPw('');
@@ -30,7 +41,7 @@ export const AccountModal: React.FC<Props> = ({ open, onClose }) => {
       setErr(null);
       setTab('profile');
     }
-    // Reset only when the modal opens — not when `user` updates after saving profile.
+    // Reset only when the modal opens — not when `user` updates after saving profile/branding.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -52,6 +63,50 @@ export const AccountModal: React.FC<Props> = ({ open, onClose }) => {
       setMsg('Profile updated successfully.');
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Failed to update profile.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLogoPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setErr('Logo must be a PNG, JPG, or WebP image.');
+      return;
+    }
+    if (file.size > 512 * 1024) {
+      setErr('Logo image must be 512 KB or smaller.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setErr(null);
+      setMsg(null);
+      setCompanyLogo(String(reader.result || ''));
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveBranding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    setMsg(null);
+    try {
+      const updated = await updateBrandingApi({
+        company_name: companyName.trim(),
+        company_address: companyAddress.trim(),
+        company_contact: companyContact.trim(),
+        company_footer: companyFooter.trim(),
+        company_logo_data_url: companyLogo,
+      });
+      setUser(updated);
+      setCompanyLogo(updated.company_logo_data_url || '');
+      setMsg('PDF branding saved successfully.');
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Failed to save branding.');
     } finally {
       setBusy(false);
     }
@@ -121,7 +176,7 @@ export const AccountModal: React.FC<Props> = ({ open, onClose }) => {
 
         {/* Tabs */}
         <div className="px-5 pt-4">
-          <div className="grid grid-cols-2 bg-slate-950 border border-slate-800 rounded-lg p-1 text-xs font-medium">
+          <div className="grid grid-cols-3 bg-slate-950 border border-slate-800 rounded-lg p-1 text-xs font-medium">
             <button
               type="button"
               onClick={() => {
@@ -134,6 +189,19 @@ export const AccountModal: React.FC<Props> = ({ open, onClose }) => {
               }`}
             >
               <User className="w-3.5 h-3.5" /> Profile
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('branding');
+                setErr(null);
+                setMsg(null);
+              }}
+              className={`py-1.5 rounded-md inline-flex items-center justify-center gap-1.5 transition ${
+                tab === 'branding' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" /> Branding
             </button>
             <button
               type="button"
@@ -201,6 +269,118 @@ export const AccountModal: React.FC<Props> = ({ open, onClose }) => {
                 className="w-full py-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-semibold text-xs"
               >
                 {busy ? 'Saving...' : 'Save Profile'}
+              </button>
+            </form>
+          ) : tab === 'branding' ? (
+            <form onSubmit={handleSaveBranding} className="space-y-2.5 text-xs">
+              {/* Live PDF Letterhead Preview */}
+              <div className="rounded-lg overflow-hidden border border-slate-700 shadow-sm">
+                <div className="bg-white px-3 py-2 flex items-center justify-between gap-2 border-b-2 border-sky-600">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {companyLogo && (
+                      <div className="pr-2.5 border-r border-slate-300 shrink-0 flex items-center">
+                        <img src={companyLogo} alt="Company logo preview" className="h-7 max-w-[78px] object-contain" />
+                      </div>
+                    )}
+                    <div className="min-w-0 leading-tight">
+                      <div className="text-[9.5px] font-bold text-slate-900 truncate">
+                        {(companyName.trim() || 'PEB 360').toUpperCase()}
+                      </div>
+                      <div className="text-[7.5px] text-slate-600 truncate">
+                        {companyAddress.trim() || 'Company address appears here'}
+                      </div>
+                      {companyContact.trim() && (
+                        <div className="text-[7.5px] text-slate-500 truncate">{companyContact.trim()}</div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0 leading-tight text-[7.5px] text-slate-600">
+                    <div>Ref: <b className="text-slate-800">PEB360</b></div>
+                    <div className="text-emerald-700 font-bold">PASS</div>
+                  </div>
+                </div>
+                <div className="bg-slate-950 border-l-[3px] border-sky-500 px-3 py-1.5">
+                  <div className="text-[9px] font-bold tracking-wide text-white">COMMERCIAL PROPOSAL &amp; QUOTATION</div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Company Logo (PNG / JPG / WebP, max 512 KB)</label>
+                <div className="flex items-center gap-2">
+                  <input ref={logoInputRef} type="file" accept="image/png,image/jpeg,image/webp" onChange={handleLogoPick} className="hidden" />
+                  <button
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-[11px] font-medium"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-sky-400" /> {companyLogo ? 'Replace Logo' : 'Upload Logo'}
+                  </button>
+                  {companyLogo && (
+                    <button
+                      type="button"
+                      onClick={() => setCompanyLogo('')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-red-950/70 border border-slate-700 hover:border-red-700/70 text-slate-400 hover:text-red-200 text-[11px]"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Company Name</label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={companyName}
+                  onChange={(e) => setCompanyName(e.target.value)}
+                  placeholder="e.g. Apex PEB Structures Pvt. Ltd."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Address</label>
+                <input
+                  type="text"
+                  maxLength={220}
+                  value={companyAddress}
+                  onChange={(e) => setCompanyAddress(e.target.value)}
+                  placeholder="e.g. Plot 12, MIDC Industrial Area, Pune"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Contact (Phone / Email / Website)</label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={companyContact}
+                  onChange={(e) => setCompanyContact(e.target.value)}
+                  placeholder="e.g. +91 98765 43210 | sales@company.com"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">PDF Footer Note (GSTIN / Registration)</label>
+                <input
+                  type="text"
+                  maxLength={180}
+                  value={companyFooter}
+                  onChange={(e) => setCompanyFooter(e.target.value)}
+                  placeholder="e.g. GSTIN: 27ABCDE1234F1Z5 | ISO 9001:2015"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full py-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-semibold text-xs"
+              >
+                {busy ? 'Saving...' : 'Save Branding'}
               </button>
             </form>
           ) : (

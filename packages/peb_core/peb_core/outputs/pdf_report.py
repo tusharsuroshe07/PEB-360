@@ -16,17 +16,18 @@ from reportlab.pdfgen import canvas as pdf_canvas
 from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from ..model.schema import AnalysisResult, ProjectModel
-from .quote_pdf import _decode_snapshot, _p, _safe_text
+from .quote_pdf import _build_branded_banner, _decode_snapshot, _p, _safe_text
 
 
 class _NumberedCanvas(pdf_canvas.Canvas):
     """Two-pass canvas printing accurate ``Page X of Y`` footers on every page."""
 
-    def __init__(self, *args, ref_code: str = "", project_name: str = "", **kwargs):
+    def __init__(self, *args, ref_code: str = "", project_name: str = "", branding: dict[str, str] | None = None, **kwargs):
         super().__init__(*args, **kwargs)
         self._saved_page_states: list[dict] = []
         self._ref_code = ref_code
         self._project_name = project_name
+        self._branding = branding or {}
 
     def showPage(self):
         self._saved_page_states.append(dict(self.__dict__))
@@ -48,8 +49,13 @@ class _NumberedCanvas(pdf_canvas.Canvas):
         self.line(15 * mm, 11 * mm, page_w - 15 * mm, 11 * mm)
         self.setFont("Helvetica", 7)
         self.setFillColor(colors.HexColor("#64748B"))
-        left = _safe_text(f"PEB 360 Structural Calculation Report  |  {self._project_name}  |  Ref: {self._ref_code}")
-        self.drawString(15 * mm, 7.5 * mm, left[:96])
+        brand = _safe_text(self._branding.get("company_name", "")).strip() or "PEB 360"
+        custom_footer = _safe_text(self._branding.get("company_footer", "")).strip()
+        if custom_footer:
+            left = _safe_text(f"{brand}  |  {custom_footer}  |  Ref: {self._ref_code}")
+        else:
+            left = _safe_text(f"{brand} Structural Calculation Report  |  {self._project_name}  |  Ref: {self._ref_code}")
+        self.drawString(15 * mm, 7.5 * mm, left[:108])
         self.drawRightString(page_w - 15 * mm, 7.5 * mm, f"Page {self._pageNumber} of {total_pages}")
         self.restoreState()
 
@@ -58,6 +64,7 @@ def export_pdf_report(
     model: ProjectModel,
     result: AnalysisResult,
     snapshot_data_url: str | None = None,
+    branding: dict[str, str] | None = None,
 ) -> bytes:
     """Build a clean, wrapped, reconciled engineering calculation report PDF."""
     buf = io.BytesIO()
@@ -116,43 +123,22 @@ def export_pdf_report(
     soil_ky = getattr(g, "soil_spring_ky_kn_per_m", None)
     status_hex = "#4ADE80" if result.status == "PASS" else "#F87171"
 
-    # Branded Header Banner (180 mm)
-    banner = Table(
-        [
-            [
-                Paragraph("PEB 360 &mdash; STRUCTURAL DESIGN CALCULATION REPORT", title_style),
-                Paragraph(f"Date: {today_str}<br/>Ref: <b>{escape(ref_code)}</b>", sub_r),
-            ],
-            [
-                Paragraph(
-                    f"Project: <b>{escape(_safe_text(model.meta.name))}</b> &nbsp;|&nbsp; "
-                    f"Location: {escape(_safe_text(model.meta.location or '-'))} &nbsp;|&nbsp; "
-                    f"Grade: {escape(_safe_text(model.meta.steel_grade.name))} (fy={model.meta.steel_grade.fy_mpa:.0f} MPa)",
-                    sub_l,
-                ),
-                Paragraph(
-                    f"Status: <font color='{status_hex}'><b>{escape(_safe_text(result.status))}</b></font>",
-                    sub_r,
-                ),
-            ],
-        ],
-        colWidths=[140 * mm, 40 * mm],
+    # Executive Letterhead + Title Banner (180 mm)
+    header_blocks = _build_branded_banner(
+        doc_title="STRUCTURAL DESIGN CALCULATION REPORT",
+        meta_line_html=(
+            f"Project: <b>{escape(_safe_text(model.meta.name))}</b> &nbsp;|&nbsp; "
+            f"Location: {escape(_safe_text(model.meta.location or '-'))} &nbsp;|&nbsp; "
+            f"Grade: {escape(_safe_text(model.meta.steel_grade.name))} (fy={model.meta.steel_grade.fy_mpa:.0f} MPa)"
+        ),
+        right_top_html=f"Date: {today_str}<br/>Ref: <b>{escape(ref_code)}</b>",
+        right_bot_html=f"Status: <font color='{status_hex}'><b>{escape(_safe_text(result.status))}</b></font>",
+        title_style=title_style,
+        sub_left=sub_l,
+        sub_right=sub_r,
+        branding=branding,
     )
-    banner.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#0F172A")),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 9),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 9),
-                ("TOPPADDING", (0, 0), (-1, 0), 8),
-                ("BOTTOMPADDING", (0, 0), (-1, 0), 2),
-                ("TOPPADDING", (0, 1), (-1, 1), 1),
-                ("BOTTOMPADDING", (0, -1), (-1, -1), 8),
-            ]
-        )
-    )
-    story = [banner, Spacer(1, 2.5 * mm)]
+    story = [*header_blocks, Spacer(1, 2.5 * mm)]
     story.append(
         _p(
             f"Design Standard Pack: {result.code_pack}  |  Topology: {topo_label}  |  "
@@ -563,7 +549,7 @@ def export_pdf_report(
     )
 
     def _canvas_factory(*args, **kwargs):
-        return _NumberedCanvas(*args, ref_code=ref_code, project_name=model.meta.name, **kwargs)
+        return _NumberedCanvas(*args, ref_code=ref_code, project_name=model.meta.name, branding=branding, **kwargs)
 
     doc.build(story, canvasmaker=_canvas_factory)
     return buf.getvalue()

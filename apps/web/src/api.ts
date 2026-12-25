@@ -95,6 +95,25 @@ export async function updateProfileApi(full_name: string): Promise<AuthUser> {
   return data.user;
 }
 
+export interface BrandingPayload {
+  company_name: string;
+  company_address: string;
+  company_contact: string;
+  company_footer: string;
+  company_logo_data_url: string;
+}
+
+export async function updateBrandingApi(payload: BrandingPayload): Promise<AuthUser> {
+  const res = await fetch(`${BASE}/auth/branding`, {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await checkRes<AuthResponse>(res);
+  return data.user;
+}
+
 export async function changePasswordApi(current_password: string, new_password: string): Promise<string> {
   const res = await fetch(`${BASE}/auth/change-password`, {
     method: 'POST',
@@ -129,6 +148,26 @@ export async function saveProjectApi(
 export async function getProjectApi(id: number): Promise<SavedProjectDetail> {
   const res = await fetch(`${BASE}/projects/${id}`, { credentials: 'same-origin' });
   return checkRes<SavedProjectDetail>(res);
+}
+
+export interface ProjectDetailsPayload {
+  name: string;
+  client: string;
+  location: string;
+  engineer: string;
+}
+
+export async function updateProjectDetailsApi(
+  id: number,
+  payload: ProjectDetailsPayload
+): Promise<SavedProjectSummary & { model: ProjectModel }> {
+  const res = await fetch(`${BASE}/projects/${id}`, {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return checkRes<SavedProjectSummary & { model: ProjectModel }>(res);
 }
 
 export async function deleteProjectApi(id: number): Promise<void> {
@@ -265,6 +304,7 @@ export async function downloadQuotePdfApi(
 ): Promise<void> {
   const res = await fetch(`${BASE}/exports/quote-pdf`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ model, snapshot_data_url, stock_width_mm, stock_length_mm }),
   });
@@ -320,6 +360,7 @@ export async function downloadExport(
 ): Promise<void> {
   const res = await fetch(`${BASE}/exports/${endpoint}`, {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(model),
   });

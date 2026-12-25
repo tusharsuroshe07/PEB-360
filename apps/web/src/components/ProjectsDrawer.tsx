@@ -7,6 +7,7 @@ import {
   FilePlus2,
   FolderOpen,
   History,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
@@ -21,7 +22,8 @@ import type { PrimaryCodeId, ReviewLogItem, SavedProjectSummary } from '../types
 
 interface Props {
   open: boolean;
-  initialMode?: 'list' | 'create';
+  initialMode?: 'list' | 'create' | 'edit';
+  initialEditProjectId?: number | null;
   onClose: () => void;
 }
 
@@ -49,7 +51,12 @@ const statusStyle = (status: string): string => {
   return 'bg-slate-700/60 text-slate-300 border border-slate-600';
 };
 
-export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', onClose }) => {
+export const ProjectsDrawer: React.FC<Props> = ({
+  open,
+  initialMode = 'list',
+  initialEditProjectId = null,
+  onClose,
+}) => {
   const {
     user,
     model,
@@ -60,6 +67,7 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
     saving,
     saveCurrentProject,
     saveProjectAsNew,
+    updateProjectDetails,
     duplicateSavedProject,
     createNewProject,
     loadSavedProject,
@@ -67,6 +75,13 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
   } = useAppStore();
 
   const [creating, setCreating] = useState(initialMode === 'create');
+  const [editing, setEditing] = useState(initialMode === 'edit');
+  const [editingProjectId, setEditingProjectId] = useState<number | null>(null);
+  const [editLoading, setEditLoading] = useState(false);
+  const [editName, setEditName] = useState('');
+  const [editClient, setEditClient] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editEngineer, setEditEngineer] = useState('');
   const [newName, setNewName] = useState('');
   const [newClient, setNewClient] = useState('');
   const [newLocation, setNewLocation] = useState('');
@@ -89,15 +104,52 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
   const [refreshing, setRefreshing] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const openEditDetails = async (projectId: number | null) => {
+    setCreating(false);
+    setEditing(true);
+    setEditingProjectId(projectId);
+    setErr(null);
+
+    // If editing the currently loaded model (saved or unsaved draft), seed immediately for instant UI response.
+    if (model && (projectId === null || projectId === currentProjectId)) {
+      setEditName(model.meta.name || '');
+      setEditClient(model.meta.client || '');
+      setEditLocation(model.meta.location || '');
+      setEditEngineer(model.meta.engineer || '');
+      if (projectId === null) return;
+    }
+
+    if (projectId !== null) {
+      setEditLoading(true);
+      try {
+        const detail = await getProjectApi(projectId);
+        setEditName(detail.model.meta.name || detail.name || '');
+        setEditClient(detail.model.meta.client || '');
+        setEditLocation(detail.model.meta.location || '');
+        setEditEngineer(detail.model.meta.engineer || '');
+      } catch (e) {
+        setErr(e instanceof Error ? e.message : 'Failed to load project details.');
+      } finally {
+        setEditLoading(false);
+      }
+    }
+  };
+
   useEffect(() => {
     if (open) {
-      setCreating(initialMode === 'create');
-      if (model) setSaveName(model.meta.name);
       setErr(null);
       setConfirmDeleteId(null);
+      if (model) setSaveName(model.meta.name);
+      if (initialMode === 'edit') {
+        void openEditDetails(initialEditProjectId);
+      } else {
+        setEditing(false);
+        setCreating(initialMode === 'create');
+      }
       void refresh();
     }
-  }, [open, initialMode, model?.meta.name]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialMode, initialEditProjectId]);
 
   if (!open) return null;
 
@@ -165,6 +217,31 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
       onClose();
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Failed to create project.');
+    }
+  };
+
+  const handleSaveDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = editName.trim();
+    if (!cleanName) {
+      setErr('Project name cannot be empty.');
+      return;
+    }
+    setErr(null);
+    try {
+      await updateProjectDetails(editingProjectId, {
+        name: cleanName,
+        client: editClient,
+        location: editLocation,
+        engineer: editEngineer,
+      });
+      setSaveName(cleanName);
+      setEditing(false);
+      if (initialMode === 'edit') {
+        onClose();
+      }
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Failed to save project details.');
     }
   };
 
@@ -277,7 +354,7 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
             <Database className="w-4 h-4 text-sky-400 shrink-0" />
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-white leading-tight">
-                {creating ? 'Create New Project' : 'My Projects'}
+                {editing ? 'Edit Project Details' : creating ? 'Create New Project' : 'My Projects'}
               </h2>
               <p className="text-[10px] text-slate-400 truncate">
                 {user?.full_name || user?.email} · {projects.length} saved
@@ -287,16 +364,20 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
           <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={() => {
-                setCreating((v) => !v);
+                if (editing) {
+                  setEditing(false);
+                } else {
+                  setCreating((v) => !v);
+                }
                 setErr(null);
               }}
               className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border transition ${
-                creating
+                creating || editing
                   ? 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
                   : 'bg-sky-500 border-sky-400 text-slate-950 hover:bg-sky-400'
               }`}
             >
-              {creating ? (
+              {creating || editing ? (
                 'Back to List'
               ) : (
                 <>
@@ -304,7 +385,7 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
                 </>
               )}
             </button>
-            {!creating && (
+            {!creating && !editing && (
               <button
                 onClick={() => void refresh()}
                 disabled={refreshing}
@@ -330,8 +411,89 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
           </div>
         )}
 
-        {/* Create New Project Form */}
-        {creating ? (
+        {/* Edit Project Details Form */}
+        {editing ? (
+          <form onSubmit={handleSaveDetails} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+            <div className="text-[11px] text-slate-400 bg-slate-950/60 border border-slate-800 rounded px-3 py-2">
+              {editingProjectId === null
+                ? 'Editing active draft details. These appear immediately in Quote & Calc Report PDFs.'
+                : 'Changes update this saved project immediately and appear in Quote & Calc Report PDFs.'}
+            </div>
+
+            {editLoading ? (
+              <div className="py-8 text-center text-slate-400 text-xs">Loading project details...</div>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Project Name *</label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    maxLength={120}
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    placeholder="e.g. Pune Cold Storage 20x40m"
+                    className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Client</label>
+                  <input
+                    type="text"
+                    maxLength={120}
+                    value={editClient}
+                    onChange={(e) => setEditClient(e.target.value)}
+                    placeholder="Client / Company name"
+                    className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Location</label>
+                  <input
+                    type="text"
+                    maxLength={160}
+                    value={editLocation}
+                    onChange={(e) => setEditLocation(e.target.value)}
+                    placeholder="City / Site address"
+                    className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-300 mb-1">Engineer</label>
+                  <input
+                    type="text"
+                    maxLength={100}
+                    value={editEngineer}
+                    onChange={(e) => setEditEngineer(e.target.value)}
+                    placeholder="Prepared by / Structural engineer"
+                    className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                  />
+                </div>
+                <div className="flex items-center gap-2 pt-2">
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="flex-1 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs inline-flex items-center justify-center gap-1.5 shadow"
+                  >
+                    <Save className="w-4 h-4" />
+                    {saving ? 'Saving...' : 'Save Details'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditing(false);
+                      setErr(null);
+                    }}
+                    className="px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium text-xs"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </>
+            )}
+          </form>
+        ) : creating ? (
           <form onSubmit={handleCreate} className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
             <div>
               <label className="block text-[11px] font-medium text-slate-300 mb-1">Project Name *</label>
@@ -596,6 +758,15 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
                           className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] disabled:opacity-40"
                         >
                           <ClipboardCheck className="w-3 h-3 text-emerald-400" /> Review
+                        </button>
+                        <button
+                          onClick={() => void openEditDetails(p.id)}
+                          disabled={isBusy}
+                          title="Edit project details"
+                          aria-label={`Edit details for ${p.name}`}
+                          className="p-1 rounded bg-slate-800/80 hover:bg-slate-700 hover:text-sky-300 border border-slate-700 text-slate-300 disabled:opacity-40"
+                        >
+                          <Pencil className="w-3 h-3" />
                         </button>
                         <button
                           onClick={() => void duplicateSavedProject(p.id)}

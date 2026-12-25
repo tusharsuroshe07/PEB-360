@@ -781,5 +781,10 @@ export interface AuthUser {
   email: string;
   full_name: string;
   role: string;
+  company_name?: string;
+  company_address?: string;
+  company_contact?: string;
+  company_footer?: string;
+  company_logo_data_url?: string;
   created_at: string;
 }

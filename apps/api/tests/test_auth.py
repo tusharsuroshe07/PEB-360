@@ -243,6 +243,139 @@ def test_profile_update_and_change_password_revokes_other_sessions(isolated_db: 
     assert _extract_cookie_token(r_new)
 
 
+def test_company_branding_validation_persistence_and_removal(isolated_db: Path):
+    import base64
+    import io
+    from PIL import Image
+
+    api_main.register(
+        api_main.RegisterRequest(email="brand@example.com", password="Password123!", full_name="Brand Lead"),
+        _make_request(),
+        Response(),
+    )
+    r_login = Response()
+    api_main.login(api_main.LoginRequest(email="brand@example.com", password="Password123!"), _make_request(), r_login)
+    tok = _extract_cookie_token(r_login)
+    user = auth.get_current_user(_make_request(cookie_token=tok))
+
+    # Build a valid small RGBA PNG logo
+    buf = io.BytesIO()
+    Image.new("RGBA", (240, 80), (14, 116, 144, 220)).save(buf, format="PNG")
+    logo_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+    # SVG logo must be rejected
+    with pytest.raises(HTTPException) as exc_svg:
+        api_main.update_branding(
+            api_main.UpdateBrandingRequest(company_logo_data_url="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="),
+            current_user=user,
+        )
+    assert exc_svg.value.status_code == 400
+
+    # Oversized payload (>512 KB decoded) must be rejected
+    big_b64 = base64.b64encode(b"\x89PNG" + b"0" * (520 * 1024)).decode("ascii")
+    with pytest.raises(HTTPException) as exc_big:
+        api_main.update_branding(
+            api_main.UpdateBrandingRequest(company_logo_data_url=f"data:image/png;base64,{big_b64}"),
+            current_user=user,
+        )
+    assert exc_big.value.status_code == 400
+
+    # Save valid company branding + logo
+    saved = api_main.update_branding(
+        api_main.UpdateBrandingRequest(
+            company_name="Apex PEB Structures",
+            company_address="Plot 12, MIDC Pune",
+            company_contact="+91 98765 43210 | sales@apexpeb.com",
+            company_footer="GSTIN: 27ABCDE1234F1Z5",
+            company_logo_data_url=logo_url,
+        ),
+        current_user=user,
+    )
+    assert saved["user"]["company_name"] == "Apex PEB Structures"
+    assert saved["user"]["company_logo_data_url"].startswith("data:image/png;base64,")
+
+    # Persists in /auth/me
+    me = api_main.get_me(current_user=auth.get_current_user(_make_request(cookie_token=tok)))
+    assert me["user"]["company_footer"] == "GSTIN: 27ABCDE1234F1Z5"
+    assert me["user"]["company_logo_data_url"].startswith("data:image/png;base64,")
+
+    # Removing logo clears it cleanly while preserving text fields
+    cleared = api_main.update_branding(
+        api_main.UpdateBrandingRequest(
+            company_name="Apex PEB Structures",
+            company_address="Plot 12, MIDC Pune",
+            company_contact="+91 98765 43210 | sales@apexpeb.com",
+            company_footer="GSTIN: 27ABCDE1234F1Z5",
+            company_logo_data_url="",
+        ),
+        current_user=user,
+    )
+    assert cleared["user"]["company_logo_data_url"] == ""
+    assert cleared["user"]["company_name"] == "Apex PEB Structures"
+
+
+def test_edit_project_details_and_owner_isolation(isolated_db: Path):
+    # Register owner & another user
+    api_main.register(
+        api_main.RegisterRequest(email="owner@example.com", password="Password123!", full_name="Owner"),
+        _make_request(),
+        Response(),
+    )
+    api_main.register(
+        api_main.RegisterRequest(email="other@example.com", password="Password123!", full_name="Other"),
+        _make_request(),
+        Response(),
+    )
+    r1, r2 = Response(), Response()
+    api_main.login(api_main.LoginRequest(email="owner@example.com", password="Password123!"), _make_request(), r1)
+    api_main.login(api_main.LoginRequest(email="other@example.com", password="Password123!"), _make_request(), r2)
+    owner = auth.get_current_user(_make_request(cookie_token=_extract_cookie_token(r1)))
+    other = auth.get_current_user(_make_request(cookie_token=_extract_cookie_token(r2)))
+
+    saved = api_main.save_project(
+        api_main.SaveProjectRequest(name="Old Name", mode="build", model=get_presets()["warehouse_18x36"]),
+        current_user=owner,
+    )
+
+    # Empty/whitespace name rejected
+    with pytest.raises(HTTPException) as exc_empty:
+        api_main.update_project_details(
+            saved["id"],
+            api_main.UpdateProjectDetailsRequest(name="   ", client="Acme", location="Pune", engineer="Owner"),
+            current_user=owner,
+        )
+    assert exc_empty.value.status_code == 400
+
+    # Other user cannot edit owner's project
+    with pytest.raises(HTTPException) as exc_iso:
+        api_main.update_project_details(
+            saved["id"],
+            api_main.UpdateProjectDetailsRequest(name="Hijacked", client="X", location="Y", engineer="Z"),
+            current_user=other,
+        )
+    assert exc_iso.value.status_code == 404
+
+    # Owner updates details cleanly & persists into project row and model.meta
+    updated = api_main.update_project_details(
+        saved["id"],
+        api_main.UpdateProjectDetailsRequest(
+            name="Pune Logistics Hub 18x36",
+            client="Acme Logistics Pvt. Ltd.",
+            location="Chakan, Pune",
+            engineer="Er. Tushar S.",
+        ),
+        current_user=owner,
+    )
+    assert updated["name"] == "Pune Logistics Hub 18x36"
+    assert updated["model"]["meta"]["client"] == "Acme Logistics Pvt. Ltd."
+    assert updated["model"]["meta"]["location"] == "Chakan, Pune"
+    assert updated["model"]["meta"]["engineer"] == "Er. Tushar S."
+
+    fetched = api_main.get_project(saved["id"], current_user=owner)
+    assert fetched["name"] == "Pune Logistics Hub 18x36"
+    assert fetched["model"]["meta"]["client"] == "Acme Logistics Pvt. Ltd."
+
+
 def test_postgres_placeholder_translation(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("DATABASE_URL", "postgresql://peb360:secret@localhost:5432/peb360")
     assert db.is_postgres() is True

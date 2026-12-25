@@ -39,6 +39,7 @@ export default function App() {
     checkAuth,
     logout,
     projects,
+    currentProjectId,
     isDirty,
     viewResetCounter,
     saveCurrentProject,
@@ -60,7 +61,8 @@ export default function App() {
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
-  const [projectsMode, setProjectsMode] = useState<'list' | 'create'>('list');
+  const [projectsMode, setProjectsMode] = useState<'list' | 'create' | 'edit'>('list');
+  const [editProjectId, setEditProjectId] = useState<number | null>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [unitSys, setUnitSys] = useState<'SI' | 'US'>('SI');
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -425,14 +427,26 @@ export default function App() {
 
       {/* Main Split Layout — key={viewResetCounter} resets all individual sub-views & cached tab results on project switch */}
       <div className="flex-1 flex overflow-hidden">
-        <Sidebar key={`sb-${viewResetCounter}`} />
+        <Sidebar
+          key={`sb-${viewResetCounter}`}
+          onEditProjectDetails={() => {
+            setEditProjectId(currentProjectId);
+            setProjectsMode('edit');
+            setProjectsOpen(true);
+          }}
+        />
         <main className="flex-1 flex flex-col overflow-hidden">
           <Viewport3D />
           <InspectorPanel key={`ip-${viewResetCounter}`} />
         </main>
       </div>
 
-      <ProjectsDrawer open={projectsOpen} initialMode={projectsMode} onClose={() => setProjectsOpen(false)} />
+      <ProjectsDrawer
+        open={projectsOpen}
+        initialMode={projectsMode}
+        initialEditProjectId={editProjectId}
+        onClose={() => setProjectsOpen(false)}
+      />
       <AccountModal open={accountOpen} onClose={() => setAccountOpen(false)} />
     </div>
   );

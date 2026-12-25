@@ -115,7 +115,239 @@ def _fmt_qty(qty: float, unit: str) -> str:
     return f"{qty:,.2f}" if unit.strip() in ("m³", "m3") else f"{qty:,.1f}"
 
 
-def _draw_footer(canvas, doc, ref_code: str, project_name: str, total_pages: int = 2) -> None:
+def _decode_logo(logo_data_url: str | None) -> tuple[io.BytesIO, float] | None:
+    """Decode, auto-trim blank margins, and return ``(png_stream, aspect_w_over_h)``."""
+    if not logo_data_url:
+        return None
+    raw = logo_data_url.strip()
+    if "," in raw:
+        raw = raw.split(",", 1)[1]
+    try:
+        data = base64.b64decode(raw)
+        if len(data) < 32:
+            return None
+        try:
+            from PIL import Image as PILImage, ImageChops
+
+            pil_img = PILImage.open(io.BytesIO(data))
+            if pil_img.mode in ("RGBA", "LA", "P"):
+                rgba = pil_img.convert("RGBA")
+                bg = PILImage.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[-1])
+                pil_img = bg
+            elif pil_img.mode != "RGB":
+                pil_img = pil_img.convert("RGB")
+            # Trim excess uniform white outer padding so the logo sits flush with the divider.
+            white = PILImage.new("RGB", pil_img.size, (255, 255, 255))
+            diff = ImageChops.difference(pil_img, white)
+            bbox = diff.point(lambda x: 255 if x > 10 else 0).getbbox()
+            if bbox:
+                pil_img = pil_img.crop(bbox)
+            w, h = pil_img.size
+            aspect = (w / h) if h > 0 else 2.0
+            out = io.BytesIO()
+            pil_img.save(out, format="PNG")
+            out.seek(0)
+            return out, aspect
+        except Exception:
+            return io.BytesIO(data), 2.0
+    except Exception:
+        return None
+
+
+def _build_branded_banner(
+    doc_title: str,
+    meta_line_html: str,
+    right_top_html: str,
+    right_bot_html: str,
+    title_style: ParagraphStyle,
+    sub_left: ParagraphStyle,
+    sub_right: ParagraphStyle,
+    branding: dict[str, str] | None = None,
+) -> list:
+    """Build an executive 180 mm corporate letterhead with tightly grouped logo, divider & company info."""
+    b = branding or {}
+    company_name = _safe_text(b.get("company_name", "")).strip()
+    company_addr = _safe_text(b.get("company_address", "")).strip()
+    company_contact = _safe_text(b.get("company_contact", "")).strip()
+    logo_res = _decode_logo(b.get("company_logo_data_url"))
+    has_letterhead = bool(logo_res or company_name or company_addr or company_contact)
+
+    blocks: list = []
+
+    if has_letterhead:
+        co_left_style = ParagraphStyle(
+            "CoInfoLeft",
+            parent=sub_left,
+            fontName="Helvetica",
+            fontSize=7.2,
+            leading=9.8,
+            textColor=colors.HexColor("#475569"),
+            alignment=TA_LEFT,
+        )
+        meta_right_style = ParagraphStyle(
+            "DocMetaRight",
+            parent=sub_right,
+            fontName="Helvetica",
+            fontSize=7.4,
+            leading=10.2,
+            textColor=colors.HexColor("#334155"),
+            alignment=TA_RIGHT,
+        )
+
+        # Build left-aligned company identity stack
+        co_lines: list[str] = []
+        if company_name:
+            co_lines.append(f"<font name='Helvetica-Bold' size='10.5' color='#0F172A'>{escape(company_name.upper())}</font>")
+        if company_addr:
+            co_lines.append(escape(company_addr))
+        if company_contact:
+            co_lines.append(escape(company_contact))
+        co_para = Paragraph("<br/>".join(co_lines) if co_lines else f"<font name='Helvetica-Bold' size='10.5' color='#0F172A'>PEB 360</font>", co_left_style)
+
+        # Right-side Date / Ref / Status block (light background -> darken pass/fail tones for crisp contrast)
+        dark_right_bot = (
+            right_bot_html
+            .replace("#4ADE80", "#15803D")
+            .replace("#F87171", "#B91C1C")
+        )
+        right_meta = Paragraph(f"{right_top_html}<br/>{dark_right_bot}", meta_right_style)
+
+        if logo_res is not None:
+            logo_io, aspect = logo_res
+            target_h_mm = 13.0
+            # Size logo width naturally from trimmed aspect ratio so there is zero blank gap.
+            draw_w_mm = min(46.0, max(13.0, target_h_mm * aspect))
+            draw_h_mm = min(target_h_mm, draw_w_mm / max(aspect, 0.25))
+            logo_col_mm = draw_w_mm + 4.5
+            right_col_mm = 46.0
+            info_col_mm = 180.0 - logo_col_mm - right_col_mm
+
+            logo_img = Image(logo_io, width=draw_w_mm * mm, height=draw_h_mm * mm, kind="proportional")
+            logo_img.hAlign = "LEFT"
+            letterhead = Table(
+                [[logo_img, co_para, right_meta]],
+                colWidths=[logo_col_mm * mm, info_col_mm * mm, right_col_mm * mm],
+            )
+            letterhead.setStyle(
+                TableStyle(
+                    [
+                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                        ("ALIGN", (0, 0), (0, 0), "LEFT"),
+                        ("ALIGN", (1, 0), (1, 0), "LEFT"),
+                        ("ALIGN", (2, 0), (2, 0), "RIGHT"),
+                        ("LINEAFTER", (0, 0), (0, 0), 0.75, colors.HexColor("#CBD5E1")),
+                        ("LEFTPADDING", (0, 0), (0, 0), 0),
+                        ("RIGHTPADDING", (0, 0), (0, 0), 4 * mm),
+                        ("LEFTPADDING", (1, 0), (1, 0), 4 * mm),
+                        ("RIGHTPADDING", (1, 0), (1, 0), 4),
+                        ("LEFTPADDING", (2, 0), (2, 0), 4),
+                        ("RIGHTPADDING", (2, 0), (2, 0), 0),
+                        ("TOPPADDING", (0, 0), (-1, -1), 0),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                        ("LINEBELOW", (0, 0), (-1, 0), 1.5, colors.HexColor("#0284C7")),
+                    ]
+                )
+            )
+        else:
+            right_col_mm = 46.0
+            letterhead = Table(
+                [[co_para, right_meta]],
+                colWidths=[(180.0 - right_col_mm) * mm, right_col_mm * mm],
+            )
+            letterhead.setStyle(
+                TableStyle(
+                    [
+                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                        ("ALIGN", (0, 0), (0, 0), "LEFT"),
+                        ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                        ("TOPPADDING", (0, 0), (-1, -1), 0),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                        ("LINEBELOW", (0, 0), (-1, 0), 1.5, colors.HexColor("#0284C7")),
+                    ]
+                )
+            )
+
+        blocks.append(letterhead)
+        blocks.append(Spacer(1, 2.0 * mm))
+
+        compact_title = ParagraphStyle(
+            "DocBarTitle",
+            parent=title_style,
+            fontSize=10.0,
+            leading=12.4,
+            alignment=TA_LEFT,
+        )
+        bar = Table(
+            [
+                [Paragraph(escape(doc_title), compact_title)],
+                [Paragraph(meta_line_html, sub_left)],
+            ],
+            colWidths=[180 * mm],
+        )
+        bar.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#0F172A")),
+                    ("LINEBEFORE", (0, 0), (0, -1), 3.0, colors.HexColor("#0EA5E9")),
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 9),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 9),
+                    ("TOPPADDING", (0, 0), (-1, 0), 5.5),
+                    ("BOTTOMPADDING", (0, 0), (-1, 0), 1.5),
+                    ("TOPPADDING", (0, 1), (-1, 1), 1),
+                    ("BOTTOMPADDING", (0, -1), (-1, -1), 5.5),
+                ]
+            )
+        )
+        blocks.append(bar)
+        return blocks
+
+    compact_title = ParagraphStyle(
+        "DocBarTitle",
+        parent=title_style,
+        fontSize=11.4,
+        leading=13.5,
+        alignment=TA_LEFT,
+    )
+    bar = Table(
+        [
+            [Paragraph(f"PEB 360 &mdash; {escape(doc_title)}", compact_title), Paragraph(right_top_html, sub_right)],
+            [Paragraph(meta_line_html, sub_left), Paragraph(right_bot_html, sub_right)],
+        ],
+        colWidths=[132 * mm, 48 * mm],
+    )
+    bar.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#0F172A")),
+                ("LINEBEFORE", (0, 0), (0, -1), 3.0, colors.HexColor("#0EA5E9")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (0, -1), 10),
+                ("RIGHTPADDING", (0, 0), (0, -1), 6),
+                ("LEFTPADDING", (1, 0), (1, -1), 4),
+                ("RIGHTPADDING", (1, 0), (1, -1), 9),
+                ("TOPPADDING", (0, 0), (-1, 0), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, 0), 2),
+                ("TOPPADDING", (0, 1), (-1, 1), 1),
+                ("BOTTOMPADDING", (0, -1), (-1, -1), 7),
+            ]
+        )
+    )
+    blocks.append(bar)
+    return blocks
+
+
+def _draw_footer(
+    canvas,
+    doc,
+    ref_code: str,
+    project_name: str,
+    total_pages: int = 2,
+    branding: dict[str, str] | None = None,
+) -> None:
     canvas.saveState()
     page_w, _ = A4
     canvas.setStrokeColor(colors.HexColor("#CBD5E1"))
@@ -123,8 +355,14 @@ def _draw_footer(canvas, doc, ref_code: str, project_name: str, total_pages: int
     canvas.line(15 * mm, 11 * mm, page_w - 15 * mm, 11 * mm)
     canvas.setFont("Helvetica", 7)
     canvas.setFillColor(colors.HexColor("#64748B"))
-    left = _safe_text(f"PEB 360 Commercial Proposal  |  {project_name}  |  Ref: {ref_code}")
-    canvas.drawString(15 * mm, 7.5 * mm, left[:95])
+    b = branding or {}
+    brand = _safe_text(b.get("company_name", "")).strip() or "PEB 360"
+    custom_footer = _safe_text(b.get("company_footer", "")).strip()
+    if custom_footer:
+        left = _safe_text(f"{brand}  |  {custom_footer}  |  Ref: {ref_code}")
+    else:
+        left = _safe_text(f"{brand} Commercial Proposal  |  {project_name}  |  Ref: {ref_code}")
+    canvas.drawString(15 * mm, 7.5 * mm, left[:108])
     canvas.drawRightString(page_w - 15 * mm, 7.5 * mm, f"Page {doc.page} of {total_pages}")
     canvas.restoreState()
 
@@ -134,6 +372,7 @@ def export_quote_pdf(
     result: AnalysisResult,
     nesting: PlateNestingResult | None = None,
     snapshot_data_url: str | None = None,
+    branding: dict[str, str] | None = None,
 ) -> bytes:
     """Build an executive 2-page commercial proposal PDF with optional 3D snapshot."""
     if nesting is None:
@@ -252,45 +491,26 @@ def export_quote_pdf(
     ref_code = f"PEB360-{zlib.crc32(model.meta.name.encode('utf-8')) % 9000 + 1000}"
     status_hex = "#4ADE80" if result.status == "PASS" else "#F87171"
 
-    # Header Banner (180 mm total)
-    banner = Table(
-        [
-            [
-                Paragraph("PEB 360 &mdash; COMMERCIAL PROPOSAL &amp; QUOTATION", title_style),
-                Paragraph(f"Date: {today_str}<br/>Ref: <b>{escape(ref_code)}</b>", sub_right),
-            ],
-            [
-                Paragraph(
-                    f"Project: <b>{escape(_safe_text(model.meta.name))}</b> &nbsp;|&nbsp; "
-                    f"Client: {escape(_safe_text(model.meta.client or 'Valued Client'))} &nbsp;|&nbsp; "
-                    f"Location: {escape(_safe_text(model.meta.location or '-'))}",
-                    sub_left,
-                ),
-                Paragraph(
-                    f"Design: <font color='{status_hex}'><b>{escape(_safe_text(result.status))}</b></font> "
-                    f"(D/C {result.max_strength_ratio:.3f})",
-                    sub_right,
-                ),
-            ],
-        ],
-        colWidths=[132 * mm, 48 * mm],
-    )
-    banner.setStyle(
-        TableStyle(
-            [
-                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#0F172A")),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 9),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 9),
-                ("TOPPADDING", (0, 0), (-1, 0), 8),
-                ("BOTTOMPADDING", (0, 0), (-1, 0), 3),
-                ("TOPPADDING", (0, 1), (-1, 1), 1),
-                ("BOTTOMPADDING", (0, -1), (-1, -1), 8),
-            ]
-        )
+    # Executive Letterhead + Title Banner (180 mm total)
+    header_blocks = _build_branded_banner(
+        doc_title="COMMERCIAL PROPOSAL & QUOTATION",
+        meta_line_html=(
+            f"Project: <b>{escape(_safe_text(model.meta.name))}</b> &nbsp;|&nbsp; "
+            f"Client: {escape(_safe_text(model.meta.client or 'Valued Client'))} &nbsp;|&nbsp; "
+            f"Location: {escape(_safe_text(model.meta.location or '-'))}"
+        ),
+        right_top_html=f"Date: {today_str}<br/>Ref: <b>{escape(ref_code)}</b>",
+        right_bot_html=(
+            f"Design: <font color='{status_hex}'><b>{escape(_safe_text(result.status))}</b></font> "
+            f"(D/C {result.max_strength_ratio:.3f})"
+        ),
+        title_style=title_style,
+        sub_left=sub_left,
+        sub_right=sub_right,
+        branding=branding,
     )
 
-    story = [banner, Spacer(1, 3.5 * mm)]
+    story = [*header_blocks, Spacer(1, 3.5 * mm)]
 
     # Optional 3D Snapshot
     snap_io = _decode_snapshot(snapshot_data_url)
@@ -614,7 +834,7 @@ def export_quote_pdf(
         story.append(Spacer(1, 1.3 * mm))
 
     def _on_page(canvas, d):
-        _draw_footer(canvas, d, ref_code=ref_code, project_name=model.meta.name, total_pages=2)
+        _draw_footer(canvas, d, ref_code=ref_code, project_name=model.meta.name, total_pages=2, branding=branding)
 
     doc.build(story, onFirstPage=_on_page, onLaterPages=_on_page)
     return buf.getvalue()

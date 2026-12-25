@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Layers, Ruler, Wind } from 'lucide-react';
+import { Layers, Pencil, Ruler, Wind } from 'lucide-react';
 import { useAppStore } from '../store';
 import type { ColdFormedCodeId, EnclosureClass, LoadCodeId, PrimaryCodeId, SoilType, TaperedISection } from '../types';
 
@@ -76,7 +76,7 @@ const SectionEditor: React.FC<{
   </div>
 );
 
-export const Sidebar: React.FC = () => {
+export const Sidebar: React.FC<{ onEditProjectDetails?: () => void }> = ({ onEditProjectDetails }) => {
   const {
     presets,
     activePresetId,
@@ -135,9 +135,21 @@ export const Sidebar: React.FC = () => {
       <div className="p-3 border-b border-slate-800 space-y-2">
         {projects.length > 0 && (
           <div className="space-y-1">
-            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+            <div className="flex items-center justify-between gap-1 text-[10px] font-semibold uppercase tracking-wider text-sky-400">
               <span>My Saved Projects ({projects.length})</span>
-              {isDirty && <span className="text-amber-300 font-normal normal-case">• Unsaved</span>}
+              <div className="flex items-center gap-1.5">
+                {isDirty && <span className="text-amber-300 font-normal normal-case">• Unsaved</span>}
+                {onEditProjectDetails && (
+                  <button
+                    type="button"
+                    onClick={onEditProjectDetails}
+                    title="Edit project details (name, client, location, engineer)"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium normal-case text-[9.5px]"
+                  >
+                    <Pencil className="w-2.5 h-2.5 text-sky-400" /> Edit
+                  </button>
+                )}
+              </div>
             </div>
             <select
               value={currentProjectId ?? ''}
@@ -199,7 +211,19 @@ export const Sidebar: React.FC = () => {
         )}
 
         <div className="space-y-1">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Building Preset</div>
+          <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <span>Building Preset</span>
+            {projects.length === 0 && onEditProjectDetails && (
+              <button
+                type="button"
+                onClick={onEditProjectDetails}
+                title="Edit project details (name, client, location, engineer)"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-medium normal-case text-[9.5px]"
+              >
+                <Pencil className="w-2.5 h-2.5 text-sky-400" /> Edit Details
+              </button>
+            )}
+          </div>
           <select
             value={activePresetId}
             onChange={(e) => selectPreset(e.target.value)}

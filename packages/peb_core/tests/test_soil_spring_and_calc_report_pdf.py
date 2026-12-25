@@ -79,3 +79,38 @@ def test_calc_report_pdf_clean_escaping_and_reconciliation():
     assert "Soil Spring Ky=25,000 kN/m" in txt
     assert "Page 1 of " in txt
     assert f"{res.full_bom.est_total_cost:,.0f}" in txt
+
+
+def test_custom_company_branding_in_quote_and_calc_pdfs():
+    import io
+    from PIL import Image
+    from peb_core.outputs.quote_pdf import export_quote_pdf
+
+    buf = io.BytesIO()
+    Image.new("RGBA", (220, 70), (15, 118, 110, 255)).save(buf, format="PNG")
+    logo_url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    branding = {
+        "company_name": "Apex PEB & Steel",
+        "company_address": "MIDC Bhosari, Pune",
+        "company_contact": "+91 99999 88888 | info@apexpeb.in",
+        "company_footer": "GSTIN: 27AAACA1234A1Z1 | ISO 9001:2015",
+        "company_logo_data_url": logo_url,
+    }
+
+    m = get_presets()["warehouse_18x36"]
+    res = analyze_model(m, compute_buckling=False, fast_mode=False)
+
+    quote_pdf = export_quote_pdf(m, res, branding=branding)
+    calc_pdf = export_pdf_report(m, res, branding=branding)
+
+    assert quote_pdf.startswith(b"%PDF-") and len(quote_pdf) > 3000
+    assert calc_pdf.startswith(b"%PDF-") and len(calc_pdf) > 3000
+
+    q_txt = _extract_pdf_text(quote_pdf)
+    c_txt = _extract_pdf_text(calc_pdf)
+
+    for txt in (q_txt, c_txt):
+        assert "APEX PEB & STEEL" in txt
+        assert "MIDC Bhosari, Pune" in txt
+        assert "GSTIN: 27AAACA1234A1Z1" in txt
+        assert "&amp;" not in txt
