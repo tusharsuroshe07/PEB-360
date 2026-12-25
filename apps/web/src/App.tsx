@@ -191,7 +191,7 @@ export default function App() {
             </div>
             <div>
               <div className="text-xs font-bold leading-none tracking-wide text-white">PEB 360</div>
-              <div className="text-[10px] text-slate-400 leading-tight truncate max-w-[240px]">
+              <div className="text-[10px] text-slate-400 leading-tight truncate max-w-[155px] xl:max-w-[220px]">
                 {result ? result.code_pack : '11 Design Codes · 3D Workbench'}
               </div>
             </div>
@@ -285,8 +285,9 @@ export default function App() {
               setProjectsMode('create');
               setProjectsOpen(true);
             }}
+            disabled={loading || optimizing || !model}
             title="Create New Project"
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-[11px] font-medium text-sky-300"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-[11px] font-medium text-sky-300 disabled:opacity-40"
           >
             <FilePlus2 className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">New</span>

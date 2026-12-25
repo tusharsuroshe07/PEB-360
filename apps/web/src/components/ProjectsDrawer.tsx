@@ -102,6 +102,7 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
   if (!open) return null;
 
   const presetKeys = Object.keys(presets);
+  const effectivePresetId = presets[newPresetId] ? newPresetId : presetKeys[0] || '';
 
   const applyTemplateDefaults = (pid: string) => {
     setNewPresetId(pid);
@@ -139,13 +140,17 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
       setErr('Check dimensions: Span >= 6 m, Bays >= 1, Bay spacing >= 3 m, Eave height >= 3 m.');
       return;
     }
+    if (presetKeys.length === 0) {
+      setErr('Templates are still loading. Please wait a moment and try again.');
+      return;
+    }
     setErr(null);
     try {
       await createNewProject({
         name: cleanName,
         client: newClient,
         location: newLocation,
-        presetId: newPresetId,
+        presetId: effectivePresetId,
         topology: newTopology,
         span_m: newSpanM,
         bays: newBays,
@@ -367,15 +372,20 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
             <div>
               <label className="block text-[11px] font-medium text-slate-300 mb-1">Starting Template</label>
               <select
-                value={newPresetId}
+                value={effectivePresetId}
                 onChange={(e) => applyTemplateDefaults(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                disabled={presetKeys.length === 0}
+                className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-sky-500 disabled:opacity-50"
               >
-                {presetKeys.map((k) => (
-                  <option key={k} value={k}>
-                    {presets[k]?.meta.name || k}
-                  </option>
-                ))}
+                {presetKeys.length === 0 ? (
+                  <option value="">Loading templates...</option>
+                ) : (
+                  presetKeys.map((k) => (
+                    <option key={k} value={k}>
+                      {presets[k]?.meta.name || k}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
@@ -468,11 +478,11 @@ export const ProjectsDrawer: React.FC<Props> = ({ open, initialMode = 'list', on
 
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || presetKeys.length === 0}
               className="w-full py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs inline-flex items-center justify-center gap-1.5 shadow"
             >
               <FilePlus2 className="w-4 h-4" />
-              {saving ? 'Creating & Analyzing...' : 'Create & Open Project'}
+              {saving ? 'Creating & Analyzing...' : presetKeys.length === 0 ? 'Loading Templates...' : 'Create & Open Project'}
             </button>
           </form>
         ) : (

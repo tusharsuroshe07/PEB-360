@@ -51,11 +51,13 @@ test('auth, account, new project, review, view reset, and logout smoke flow', as
   await page.getByRole('button', { name: 'Sign In to Workbench' }).click();
   await expect(page.getByRole('alert')).toContainText('Invalid email or password.');
 
-  // 4. Valid login opens 3D workbench
+  // 4. Valid login opens 3D workbench and finishes initial preset load + analysis
   await page.locator('#auth-password').fill(TEST_PASS);
   await page.getByRole('button', { name: 'Sign In to Workbench' }).click();
   await expect(page.getByRole('button', { name: new RegExp(INITIAL_NAME) })).toBeVisible();
   await expect(page.locator('canvas').first()).toBeVisible();
+  await expect(page.locator('button[title="Create New Project"]')).toBeEnabled({ timeout: 20000 });
+  await expect(page.getByRole('button', { name: 'Analyze' })).toBeEnabled({ timeout: 20000 });
 
   // 5. Update Account Profile display name
   await page.locator(`button[title="Account settings (${TEST_EMAIL})"]`).click();
