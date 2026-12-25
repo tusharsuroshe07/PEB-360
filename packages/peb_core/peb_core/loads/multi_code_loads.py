@@ -28,20 +28,24 @@ def get_combinations_for_code(
         combos = get_is800_combinations(include_seismic=include_seismic)
     elif code in ("ASCE7", "IBC", "NSCP", "BNBC"):
         prefix = "IBC" if code == "IBC" else code
+        # BNBC 2020 Sec. 2.7.3 uses service-level wind speed with 1.6W LRFD factor;
+        # ASCE 7-22 / IBC 2024 / NSCP 2015 use ultimate wind speed with 1.0W.
+        w_fac = 1.6 if code == "BNBC" else 1.0
+        w_comp = 0.8 if code == "BNBC" else 0.5
         combos = [
             LoadCombinationDef(f"{prefix}: 1.4(D+CL)", "uls_combo", {"DL": 1.4, "CL": 1.4}),
             LoadCombinationDef(f"{prefix}: 1.2(D+CL)+1.6Lr", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 1.6}),
-            LoadCombinationDef(f"{prefix}: 1.2(D+CL)+1.6Lr+0.5W0+", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 1.6, "WL_0_CPI_POS": 0.5}),
-            LoadCombinationDef(f"{prefix}: 1.2(D+CL)+1.0W0++0.5Lr", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 0.5, "WL_0_CPI_POS": 1.0}),
-            LoadCombinationDef(f"{prefix}: 1.2(D+CL)+1.0W0-+0.5Lr", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 0.5, "WL_0_CPI_NEG": 1.0}),
-            LoadCombinationDef(f"{prefix}: 1.2(D+CL)+1.0W180++0.5Lr", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 0.5, "WL_180_CPI_POS": 1.0}),
-            LoadCombinationDef(f"{prefix}: 1.2(D+CL)+1.0W90++0.5Lr", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 0.5, "WL_90_CPI_POS": 1.0}),
-            LoadCombinationDef(f"{prefix}: 0.9D+1.0W0+", "uls_combo", {"DL": 0.9, "WL_0_CPI_POS": 1.0}),
-            LoadCombinationDef(f"{prefix}: 0.9D+1.0W90+", "uls_combo", {"DL": 0.9, "WL_90_CPI_POS": 1.0}),
+            LoadCombinationDef(f"{prefix}: 1.2(D+CL)+1.6Lr+{w_comp:g}W0+", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 1.6, "WL_0_CPI_POS": w_comp}),
+            LoadCombinationDef(f"{prefix}: 1.2(D+CL)+{w_fac:g}W0++0.5Lr", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 0.5, "WL_0_CPI_POS": w_fac}),
+            LoadCombinationDef(f"{prefix}: 1.2(D+CL)+{w_fac:g}W0-+0.5Lr", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 0.5, "WL_0_CPI_NEG": w_fac}),
+            LoadCombinationDef(f"{prefix}: 1.2(D+CL)+{w_fac:g}W180++0.5Lr", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 0.5, "WL_180_CPI_POS": w_fac}),
+            LoadCombinationDef(f"{prefix}: 1.2(D+CL)+{w_fac:g}W90++0.5Lr", "uls_combo", {"DL": 1.2, "CL": 1.2, "LL": 0.5, "WL_90_CPI_POS": w_fac}),
+            LoadCombinationDef(f"{prefix}: 0.9D+{w_fac:g}W0+", "uls_combo", {"DL": 0.9, "WL_0_CPI_POS": w_fac}),
+            LoadCombinationDef(f"{prefix}: 0.9D+{w_fac:g}W90+", "uls_combo", {"DL": 0.9, "WL_90_CPI_POS": w_fac}),
             # Serviceability
             LoadCombinationDef("SLS: D+CL+Lr", "sls_combo", {"DL": 1.0, "CL": 1.0, "LL": 1.0}),
-            LoadCombinationDef("SLS: D+CL+0.6W0+", "sls_combo", {"DL": 1.0, "CL": 1.0, "WL_0_CPI_POS": 0.6}),
-            LoadCombinationDef("SLS: D+CL+0.6W0-", "sls_combo", {"DL": 1.0, "CL": 1.0, "WL_0_CPI_NEG": 0.6}),
+            LoadCombinationDef(f"SLS: D+CL+{1.0 if code == 'BNBC' else 0.6:g}W0+", "sls_combo", {"DL": 1.0, "CL": 1.0, "WL_0_CPI_POS": 1.0 if code == "BNBC" else 0.6}),
+            LoadCombinationDef(f"SLS: D+CL+{1.0 if code == 'BNBC' else 0.6:g}W0-", "sls_combo", {"DL": 1.0, "CL": 1.0, "WL_0_CPI_NEG": 1.0 if code == "BNBC" else 0.6}),
         ]
         if include_seismic:
             combos.extend(
@@ -142,10 +146,31 @@ def generate_loads_for_code(
     # and Eurocode EN 1991 uses 0.5 * rho(=1.25) = 0.625 (+4.17% adjustment)
     # This keeps transparent aerodynamic parity while matching each code's dynamic pressure law!
     scale = 1.0
-    if code in ("ASCE7", "IBC", "NSCP"):
+    if code in ("ASCE7", "IBC", "NSCP", "BNBC"):
         scale = 0.613 / 0.600
     elif code == "EC3":
         scale = 0.625 / 0.600
+
+    # Localize seismic zone coefficient Z when NSCP or BNBC city is selected
+    from .regional_codes import get_regional_city
+
+    reg_city = get_regional_city(code, getattr(model.meta, "regional_city", None))
+    if reg_city is not None and ss.enabled and ss.zone_factor_z > 0:
+        z_scale = reg_city.zone_factor_z / ss.zone_factor_z
+        for ename in ("EL_X_POS", "EL_X_NEG"):
+            pset_el = primary.get(ename)
+            if pset_el:
+                pset_el.nodal_loads = {
+                    nid: (fx * z_scale, fy * z_scale, mz * z_scale)
+                    for nid, (fx, fy, mz) in pset_el.nodal_loads.items()
+                }
+        ss.zone = reg_city.seismic_zone
+        ss.zone_factor_z = reg_city.zone_factor_z
+        ss.ah = round(ss.ah * z_scale, 4)
+        ss.base_shear_kn = round(ss.base_shear_kn * z_scale, 2)
+        for a in arrows:
+            if a.case_name.startswith("EL_"):
+                a.magnitude_kn_m = round(a.magnitude_kn_m * z_scale, 2)
 
     if abs(scale - 1.0) > 1e-6:
         for name, pset in primary.items():

@@ -55,7 +55,7 @@ def _pick_plate_thickness(req_mm: float) -> float:
     return PLATE_THICKNESS_STOCK_MM[-1]
 
 
-def _code_factors(primary_code: str) -> tuple[float, float, float, str]:
+def _code_factors(primary_code: str, ec3_national_annex: str = "EU") -> tuple[float, float, float, str]:
     """Return (bolt_gamma_or_inv_phi, weld_gamma_or_inv_phi, plate_gamma_or_inv_phi, label)."""
     c = primary_code.upper()
     if c == "IS800":
@@ -63,7 +63,10 @@ def _code_factors(primary_code: str) -> tuple[float, float, float, str]:
     if c in ("AISC", "NSCP", "BNBC"):
         return 1.0 / 0.75, 1.0 / 0.75, 1.0 / 0.90, f"{c} (LRFD φb=0.75, φw=0.75, φp=0.90)"
     if c == "EC3":
-        return 1.25, 1.25, 1.00, "EN 1993-1-8 (γM2=1.25, γM0=1.00)"
+        from ..loads.regional_codes import get_ec3_annex
+
+        na = get_ec3_annex(ec3_national_annex)
+        return na.gamma_m2, na.gamma_m2, na.gamma_m0, f"EN 1993-1-8 {na.id} NA (γM2={na.gamma_m2:.2f}, γM0={na.gamma_m0:.2f})"
     # 3ECP ASD conservative factor
     return 1.80, 1.80, 1.50, "3ECP (ASD conservative factor)"
 
@@ -893,7 +896,7 @@ def design_frame_connections(
     total_anchors = 2 * base.bolt_count
 
     overall_pass = all(j.status == "PASS" for j in joints)
-    _, _, _, basis_label = _code_factors(primary_code)
+    _, _, _, basis_label = _code_factors(primary_code, getattr(model.meta, "ec3_national_annex", "EU"))
 
     return ConnectionDesignResult(
         status="PASS" if overall_pass else "FAIL",

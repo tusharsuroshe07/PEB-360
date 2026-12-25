@@ -100,6 +100,8 @@ export interface ProjectMeta {
   load_code: LoadCodeId;
   cold_formed_code: ColdFormedCodeId;
   joist_code: 'SJI';
+  ec3_national_annex?: 'EU' | 'UK' | 'DE';
+  regional_city?: string | null;
   engineer: string;
   steel_grade: SteelGrade;
 }

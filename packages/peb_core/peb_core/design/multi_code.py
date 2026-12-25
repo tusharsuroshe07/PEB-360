@@ -236,13 +236,17 @@ def _check_ec3(
     shear_n: float,
     moment_nmm: float,
     cb_override: float | None = None,
+    annex_id: str = "EU",
 ) -> tuple[str, bool, list[CodeCheckItem]]:
-    """EN 1993-1-1:2005 Eurocode 3 ULS member checks (γ_M0 = 1.00, γ_M1 = 1.00)."""
+    """EN 1993-1-1:2005 Eurocode 3 ULS member checks using selected National Annex γ factors."""
+    from ..loads.regional_codes import get_ec3_annex
+
+    na = get_ec3_annex(annex_id)
     fy = grade.fy_mpa
     e = grade.e_mpa
     g = grade.g_mpa
-    gm0 = 1.00
-    gm1 = 1.00
+    gm0 = na.gamma_m0
+    gm1 = na.gamma_m1
     eps = math.sqrt(235.0 / fy)
 
     bf = min(se.bf_top_mm, se.bf_bot_mm)
@@ -273,7 +277,7 @@ def _check_ec3(
         v_note = f"EN 1993-1-5 χw={chi_w:.2f}, hw/tw={cw_tw:.1f} > 72ε"
     else:
         v_rd = v_pl_rd
-        v_note = f"EN 1993-1-1 Cl. 6.2.6 plastic shear, γM0=1.00"
+        v_note = f"EN 1993-1-1 Cl. 6.2.6 plastic shear ({na.id} NA, γM0={gm0:.2f})"
     v_ratio = abs(shear_n) / max(v_rd, 1e-6)
     checks.append(
         CodeCheckItem(
@@ -312,7 +316,7 @@ def _check_ec3(
                 unit="kN",
                 ratio=round(p_ratio, 4),
                 status="PASS" if p_ratio <= 1.0 else "FAIL",
-                notes=f"Curve c (α=0.49), χ={chi:.3f}, λ̄={lam_bar:.2f}, γM1=1.00",
+                notes=f"Curve c (α=0.49), χ={chi:.3f}, λ̄={lam_bar:.2f}, {na.id} NA γM1={gm1:.2f}",
             )
         )
     else:
@@ -327,7 +331,7 @@ def _check_ec3(
                 unit="kN",
                 ratio=round(p_ratio, 4),
                 status="PASS" if p_ratio <= 1.0 else "FAIL",
-                notes="Gross section yield, γM0=1.00",
+                notes=f"Gross section yield ({na.id} NA, γM0={gm0:.2f})",
             )
         )
 
@@ -550,6 +554,7 @@ def check_sub_element_by_code(
     shear_n: float,
     moment_nmm: float,
     cb_override: float | None = None,
+    ec3_national_annex: str = "EU",
 ) -> tuple[str, bool, list[CodeCheckItem]]:
     """Dispatch sub-element design check to the selected primary steel standard."""
     code = primary_code.upper()
@@ -562,7 +567,7 @@ def check_sub_element_by_code(
     if code == "BNBC":
         return _check_aisc_style(se, member, grade, axial_n, shear_n, moment_nmm, "BNBC 2020 Part 6", "BNBC 2020 Ch. 10", cb_override=cb_override)
     if code == "EC3":
-        return _check_ec3(se, member, grade, axial_n, shear_n, moment_nmm, cb_override=cb_override)
+        return _check_ec3(se, member, grade, axial_n, shear_n, moment_nmm, cb_override=cb_override, annex_id=ec3_national_annex)
     if code == "3ECP":
         return _check_3ecp(se, member, grade, axial_n, shear_n, moment_nmm, cb_override=cb_override)
     raise ValueError(f"Unsupported primary steel code '{primary_code}'")

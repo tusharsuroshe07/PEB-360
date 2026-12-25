@@ -11,6 +11,25 @@ interface CityRow {
   notes: string;
 }
 
+interface RegionalCityRow {
+  code: string;
+  city: string;
+  region: string;
+  vb_mps: number;
+  seismic_zone: string;
+  zone_factor_z: number;
+  notes: string;
+}
+
+interface EC3AnnexRow {
+  id: 'EU' | 'UK' | 'DE';
+  label: string;
+  gamma_m0: number;
+  gamma_m1: number;
+  gamma_m2: number;
+  reference: string;
+}
+
 const NumField: React.FC<{
   label: string;
   value: number;
@@ -72,12 +91,24 @@ export const Sidebar: React.FC = () => {
   } = useAppStore();
   const [tab, setTab] = useState<'geometry' | 'sections' | 'loads'>('geometry');
   const [cities, setCities] = useState<CityRow[]>([]);
+  const [nscpCities, setNscpCities] = useState<RegionalCityRow[]>([]);
+  const [bnbcCities, setBnbcCities] = useState<RegionalCityRow[]>([]);
+  const [ec3Annexes, setEc3Annexes] = useState<EC3AnnexRow[]>([]);
   const [pendingSwitchId, setPendingSwitchId] = useState<number | null>(null);
 
   useEffect(() => {
     fetch('/api/v1/india-cities')
       .then((r) => (r.ok ? r.json() : []))
       .then((data) => setCities(Array.isArray(data) ? data : []))
+      .catch(() => {});
+    fetch('/api/v1/regional-presets')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setNscpCities(Array.isArray(data.nscp_cities) ? data.nscp_cities : []);
+        setBnbcCities(Array.isArray(data.bnbc_cities) ? data.bnbc_cities : []);
+        setEc3Annexes(Array.isArray(data.ec3_annexes) ? data.ec3_annexes : []);
+      })
       .catch(() => {});
   }, []);
 
@@ -242,6 +273,73 @@ export const Sidebar: React.FC = () => {
             </select>
           </label>
         </div>
+
+        {model.meta.primary_code === 'EC3' && (
+          <label className="flex flex-col gap-0.5 text-[10px]">
+            <span className="text-slate-400">EC3 National Annex (γM0 / γM1 / γM2)</span>
+            <select
+              value={model.meta.ec3_national_annex ?? 'EU'}
+              onChange={(e) =>
+                updateModel((m) => ({
+                  ...m,
+                  meta: { ...m.meta, ec3_national_annex: e.target.value as 'EU' | 'UK' | 'DE' },
+                }))
+              }
+              className="bg-slate-800 border border-sky-500/40 rounded px-1.5 py-1 text-[11px] text-sky-200"
+            >
+              {(ec3Annexes.length > 0
+                ? ec3Annexes
+                : [
+                    { id: 'EU', label: 'EU Recommended (EN 1993-1-1)', gamma_m0: 1.0, gamma_m1: 1.0, gamma_m2: 1.25 },
+                    { id: 'UK', label: 'UK (BS EN 1993-1-1 NA)', gamma_m0: 1.0, gamma_m1: 1.0, gamma_m2: 1.1 },
+                    { id: 'DE', label: 'Germany (DIN EN 1993-1-1 NA)', gamma_m0: 1.0, gamma_m1: 1.1, gamma_m2: 1.25 },
+                  ]
+              ).map((na) => (
+                <option key={na.id} value={na.id}>
+                  {na.label} ({na.gamma_m0.toFixed(2)}/{na.gamma_m1.toFixed(2)}/{na.gamma_m2.toFixed(2)})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {(model.meta.load_code === 'NSCP' || model.meta.load_code === 'BNBC') && (
+          <label className="flex flex-col gap-0.5 text-[10px]">
+            <span className="text-slate-400">
+              {model.meta.load_code === 'NSCP'
+                ? 'Philippines City (NSCP 2015 Wind/Seismic)'
+                : 'Bangladesh City (BNBC 2020 Wind/Seismic)'}
+            </span>
+            <select
+              value={model.meta.regional_city ?? ''}
+              onChange={(e) => {
+                const cityList = model.meta.load_code === 'NSCP' ? nscpCities : bnbcCities;
+                const chosen = cityList.find((c) => c.city === e.target.value);
+                if (!chosen) return;
+                updateModel((m) => ({
+                  ...m,
+                  meta: {
+                    ...m.meta,
+                    regional_city: chosen.city,
+                    location: `${chosen.city}, ${m.meta.load_code === 'NSCP' ? 'Philippines' : 'Bangladesh'}`,
+                  },
+                  loads: {
+                    ...m.loads,
+                    wind: { ...m.loads.wind, basic_wind_speed_mps: chosen.vb_mps },
+                  },
+                }));
+              }}
+              className="bg-slate-800 border border-amber-500/40 rounded px-1.5 py-1 text-[11px] text-amber-200"
+            >
+              <option value="">Select city preset...</option>
+              {(model.meta.load_code === 'NSCP' ? nscpCities : bnbcCities).map((c) => (
+                <option key={c.city} value={c.city}>
+                  {c.city} — {c.vb_mps} m/s · Zone {c.seismic_zone} (Z={c.zone_factor_z})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
 
       {/* Category tabs */}

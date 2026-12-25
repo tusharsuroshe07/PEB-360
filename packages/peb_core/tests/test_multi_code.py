@@ -80,3 +80,73 @@ def test_sji_open_web_joist_k_and_lh_series():
     assert lh_res.series == "LH-Series"
     assert "LH" in lh_res.suggested_designation
     assert lh_res.depth_mm >= 1000.0
+
+
+def test_ec3_national_annex_factors_change_results():
+    m_eu = get_preset_by_id("warehouse_18x36")
+    m_eu.meta.primary_code = "EC3"
+    m_eu.meta.load_code = "EC3"
+    m_eu.meta.ec3_national_annex = "EU"
+    r_eu = analyze_model(m_eu, compute_buckling=False, fast_mode=False)
+
+    m_de = get_preset_by_id("warehouse_18x36")
+    m_de.meta.primary_code = "EC3"
+    m_de.meta.load_code = "EC3"
+    m_de.meta.ec3_national_annex = "DE"  # γM1 = 1.10 > 1.00
+    r_de = analyze_model(m_de, compute_buckling=False, fast_mode=False)
+
+    m_uk = get_preset_by_id("warehouse_18x36")
+    m_uk.meta.primary_code = "EC3"
+    m_uk.meta.load_code = "EC3"
+    m_uk.meta.ec3_national_annex = "UK"  # γM2 = 1.10 < 1.25
+    r_uk = analyze_model(m_uk, compute_buckling=False, fast_mode=False)
+
+    assert "EC3-DE" in r_de.code_pack
+    assert "EC3-UK" in r_uk.code_pack
+    assert r_de.max_strength_ratio > r_eu.max_strength_ratio
+    assert r_uk.connections is not None and r_eu.connections is not None
+    assert "UK NA" in r_uk.connections.code_basis
+    assert "γM2=1.10" in r_uk.connections.code_basis
+
+
+def test_nscp_and_bnbc_regional_climate_and_factors():
+    from peb_core.loads.multi_code_loads import get_combinations_for_code
+
+    bnbc_combos = get_combinations_for_code("BNBC", include_seismic=True)
+    nscp_combos = get_combinations_for_code("NSCP", include_seismic=True)
+    assert any(c.factors.get("WL_0_CPI_POS") == 1.6 for c in bnbc_combos)
+    assert any(c.factors.get("WL_0_CPI_POS") == 1.0 for c in nscp_combos)
+
+    # NSCP Manila (Z=0.40) vs Puerto Princesa (Z=0.20)
+    m_mnl = get_preset_by_id("warehouse_18x36")
+    m_mnl.meta.primary_code = "NSCP"
+    m_mnl.meta.load_code = "NSCP"
+    m_mnl.meta.regional_city = "Manila"
+    r_mnl = analyze_model(m_mnl, compute_buckling=False, fast_mode=True)
+
+    m_pal = get_preset_by_id("warehouse_18x36")
+    m_pal.meta.primary_code = "NSCP"
+    m_pal.meta.load_code = "NSCP"
+    m_pal.meta.regional_city = "Puerto Princesa"
+    r_pal = analyze_model(m_pal, compute_buckling=False, fast_mode=True)
+
+    assert r_mnl.seismic_summary.zone_factor_z == 0.40
+    assert r_pal.seismic_summary.zone_factor_z == 0.20
+    assert r_mnl.seismic_summary.base_shear_kn > r_pal.seismic_summary.base_shear_kn * 1.9
+
+    # BNBC Sylhet (Z=0.36) vs Khulna (Z=0.12)
+    m_syl = get_preset_by_id("warehouse_18x36")
+    m_syl.meta.primary_code = "BNBC"
+    m_syl.meta.load_code = "BNBC"
+    m_syl.meta.regional_city = "Sylhet"
+    r_syl = analyze_model(m_syl, compute_buckling=False, fast_mode=True)
+
+    m_khu = get_preset_by_id("warehouse_18x36")
+    m_khu.meta.primary_code = "BNBC"
+    m_khu.meta.load_code = "BNBC"
+    m_khu.meta.regional_city = "Khulna"
+    r_khu = analyze_model(m_khu, compute_buckling=False, fast_mode=True)
+
+    assert r_syl.seismic_summary.zone_factor_z == 0.36
+    assert r_khu.seismic_summary.zone_factor_z == 0.12
+    assert r_syl.seismic_summary.base_shear_kn > r_khu.seismic_summary.base_shear_kn * 2.8

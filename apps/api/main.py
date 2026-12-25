@@ -27,6 +27,7 @@ from peb_core.model.schema import (
 from peb_core.io.staad_importer import StaadImportResult, import_staad_std
 from peb_core.io.text_batch import BatchRowResult, run_batch_text
 from peb_core.loads.india_cities import INDIA_CITIES, IndianCityClimate
+from peb_core.loads.regional_codes import BNBC_CITIES, EC3_NATIONAL_ANNEXES, NSCP_CITIES
 from peb_core.modules.cold_formed import ColdFormedInput, ColdFormedResult, design_cold_formed_member
 from peb_core.modules.lgsf_building import LGSFBuildingInput, LGSFBuildingResult, design_lgsf_building
 from peb_core.modules.open_web_joist import JoistInput, JoistResult, design_sji_joist
@@ -237,6 +238,16 @@ def health() -> dict[str, str]:
 def list_india_cities() -> list[IndianCityClimate]:
     """Return Indian city-wise basic wind speed (IS 875 Pt 3) & seismic zone (IS 1893)."""
     return INDIA_CITIES
+
+
+@app.get("/api/v1/regional-presets")
+def list_regional_presets() -> dict:
+    """Return NSCP 2015, BNBC 2020 city wind/seismic tables & EC3 National Annex factors."""
+    return {
+        "nscp_cities": [c.model_dump() for c in NSCP_CITIES],
+        "bnbc_cities": [c.model_dump() for c in BNBC_CITIES],
+        "ec3_annexes": [a.model_dump() for a in EC3_NATIONAL_ANNEXES.values()],
+    }
 
 
 @app.get("/api/v1/codes", response_model=list[CodeMetadata])

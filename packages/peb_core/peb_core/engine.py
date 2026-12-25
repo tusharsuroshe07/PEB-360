@@ -47,7 +47,9 @@ def analyze_model(
     load_code = model.meta.load_code
     primary_meta = get_code_metadata(primary_code)
     load_meta = get_code_metadata(load_code)
-    active_pack_label = f"{primary_meta.short_name} ({primary_meta.philosophy}) + {load_meta.short_name} + {model.meta.cold_formed_code} + {model.meta.joist_code}"
+    ec3_annex = getattr(model.meta, "ec3_national_annex", "EU")
+    primary_label = f"{primary_meta.short_name}-{ec3_annex}" if primary_code == "EC3" else primary_meta.short_name
+    active_pack_label = f"{primary_label} ({primary_meta.philosophy}) + {load_meta.short_name} + {model.meta.cold_formed_code} + {model.meta.joist_code}"
 
     primary_loads, wind_summary, seismic_summary, load_arrows = generate_loads_for_code(model, frame)
     combo_defs = get_combinations_for_code(
@@ -195,7 +197,15 @@ def analyze_model(
             ]
             for ax, sh, mo in positions:
                 sec_cls, stiff_flag, checks = check_sub_element_by_code(
-                    primary_code, se, member, grade, ax, sh, mo, cb_override=cb_map[lcr.name]
+                    primary_code,
+                    se,
+                    member,
+                    grade,
+                    ax,
+                    sh,
+                    mo,
+                    cb_override=cb_map[lcr.name],
+                    ec3_national_annex=ec3_annex,
                 )
                 max_r = max(c.ratio for c in checks)
                 if max_r > best_ratio:

@@ -14,8 +14,8 @@
 - **Dynamic Modal & Seismic Response (`modal2d.py`)**: Eigenvalue modal frequencies, mode shapes (animated in 3D), mass participation, and IS 1893 SRSS response-spectrum comparison.
 - **6 Building Topologies**: `Gable`, `Mono-Slope`, `Lean-To`, `Multi-Gable` (twin ridge + central pinned valley column), `Saw-Tooth` (northlight glazing + interior columns), and `Curved Arch`.
 - **11 Selectable Design Standards**:
-  - **Primary Steel Design**: `IS 800:2007` (LSM), `AISC 360-22` (LRFD + DG25 taper + F4/F5 + H1-1), `EC3` (EN 1993-1-1 / 1-5 + Annex B), `3ECP` (ECP 205-2001 ASD), `NSCP` (2015 baseline aligned with AISC), `BNBC` (2020 baseline aligned with AISC).
-  - **Loading Codes**: `IS 800` / `IS 875` / `IS 1893`, `ASCE 7`, `IBC`, `EC3`, `3ECP`, `NSCP`, `BNBC`.
+  - **Primary Steel Design**: `IS 800:2007` (LSM), `AISC 360-22` (LRFD + DG25 taper + F4/F5 + H1-1), `EC3` (EN 1993-1-1 / 1-5 + Annex B with **`EU` / `UK` / `DE` National Annex selector**), `3ECP` (ECP 205-2001 ASD), `NSCP` (2015 Vol. 1), `BNBC` (2020 Part 6).
+  - **Loading Codes**: `IS 800` / `IS 875` / `IS 1893` (Indian city table), `ASCE 7`, `IBC`, `EC3`, `3ECP`, `NSCP` (**Philippines city wind/seismic table** & `1.0W` ultimate factors), `BNBC` (**Bangladesh city wind/seismic table** & `1.6W` factors).
   - **Cold-Formed & Joists**: `IS 801`, `AISI`, and `SJI` (standalone calculators + joist DXF).
 - **Analytical Validation Suite (`validation/benchmarks.py`)**: 11/11 internal structural mechanics benchmarks verified automatically.
 
@@ -78,7 +78,7 @@ peb-designer/
 │   │   ├── outputs/         # DXF, IFC4, DSTV NC1, STAAD, BOM, nesting, Calc & Quote PDF
 │   │   ├── solver/          # 2D FEA, 3D 7-DOF warping & modal eigenvalue solvers
 │   │   └── validation/      # Analytical structural benchmark suite
-│   └── tests/               # pytest suite (62 tests)
+│   └── tests/               # pytest suite (64 tests)
 ├── apps/api/                # FastAPI REST API wrapping peb_core (auth, sessions, projects)
 │   └── tests/               # Auth & ownership isolation tests (2 tests)
 ├── apps/web/                # React 18 + TypeScript + Vite + Tailwind + Three.js UI
@@ -103,7 +103,7 @@ python -m venv .venv
 pip install -e packages/peb_core -r apps/api/requirements.txt
 pip install pytest
 
-# Run tests (64/64: 62 core + 2 auth API)
+# Run tests (66/66: 64 core + 2 auth API)
 python -m pytest packages/peb_core/tests apps/api/tests
 
 # Start API server (http://127.0.0.1:8000, Swagger docs at /docs)
@@ -145,7 +145,6 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build
 
 ## Current Roadmap / Known Gaps
 - Cross-check exported `.std` models against commercial STAAD.Pro / SAP2000 runs and document parity deltas.
-- Deepen country-specific `NSCP` / `BNBC` wind & seismic maps and `EC3` National Annex selectors.
 - Add automated Playwright E2E checks in CI and production PostgreSQL hosting deployment.
 
 ---

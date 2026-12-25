@@ -58,6 +58,8 @@ class ProjectMeta(BaseModel):
     load_code: Literal["IS800", "ASCE7", "IBC", "EC3", "3ECP", "NSCP", "BNBC"] = "IS800"
     cold_formed_code: Literal["IS801", "AISI"] = "IS801"
     joist_code: Literal["SJI"] = "SJI"
+    ec3_national_annex: Literal["EU", "UK", "DE"] = "EU"
+    regional_city: str | None = None
     engineer: str = ""
     steel_grade: SteelGrade = Field(default_factory=SteelGrade)
 
