@@ -81,12 +81,12 @@ test('auth, account, new project, review, view reset, and logout smoke flow', as
   // 7. Verify project in My Projects drawer & approve review log
   await page.locator('button[title="Open My Saved Projects & Review History"]').click();
   await expect(page.getByRole('heading', { name: 'My Projects' })).toBeVisible();
-  await expect(page.getByText('ACTIVE')).toBeVisible();
+  await expect(page.locator('aside').getByText('ACTIVE', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Review' }).first().click();
   await page.getByPlaceholder('Add review note (optional)...').fill('E2E Approved');
   await page.getByRole('button', { name: 'Approve' }).click();
-  await expect(page.getByText('APPROVED').first()).toBeVisible();
-  await expect(page.getByText('E2E Approved')).toBeVisible();
+  await expect(page.locator('aside').getByText('APPROVED', { exact: true }).first()).toBeVisible();
+  await expect(page.locator('aside').getByText('E2E Approved')).toBeVisible();
 
   // Close drawer via reload and verify session persists
   await page.reload();
