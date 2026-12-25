@@ -10,8 +10,25 @@ import { ModalModeOverlay } from './viewport/ModalModeOverlay';
 import { PropertyCard } from './viewport/PropertyCard';
 import { SCALE, TaperedSubMesh, ratioColor } from './viewport/TaperedSubMesh';
 
-/** Exposes snapshot capture and resets the 3D camera whenever a project is opened/switched. */
-const SnapshotBridge: React.FC<{ viewResetCounter: number }> = ({ viewResetCounter }) => {
+type CameraPreset = 'iso' | 'front' | 'side' | 'roof' | 'inside' | 'knee';
+
+const CAMERA_PRESETS: Array<{ id: CameraPreset; label: string; title: string }> = [
+  { id: 'iso', label: 'Iso', title: 'Default 3D Isometric View' },
+  { id: 'front', label: 'Front', title: 'Front Portal Frame Elevation' },
+  { id: 'side', label: 'Side', title: 'Longitudinal Side Elevation' },
+  { id: 'roof', label: 'Roof Plan', title: 'Top-Down Roof Framing Plan' },
+  { id: 'inside', label: 'Inside Bay', title: 'Interior Clear-Span Walkthrough View' },
+  { id: 'knee', label: 'Front Knee', title: 'Close-Up on Front-Left Knee Connection' },
+];
+
+/** Exposes snapshot capture and applies camera preset / project-switch resets. */
+const SnapshotBridge: React.FC<{
+  viewResetCounter: number;
+  camReq: { preset: CameraPreset; seq: number };
+  spanM: number;
+  lenM: number;
+  eaveM: number;
+}> = ({ viewResetCounter, camReq, spanM, lenM, eaveM }) => {
   const { gl, scene, camera, controls } = useThree();
   useEffect(() => {
     (window as unknown as Record<string, () => string>).__PEB_CAPTURE_3D__ = () => {
@@ -23,16 +40,58 @@ const SnapshotBridge: React.FC<{ viewResetCounter: number }> = ({ viewResetCount
     };
   }, [gl, scene, camera]);
 
-  useEffect(() => {
-    camera.position.set(34, 18, 44);
+  const applyCamera = (preset: CameraPreset) => {
+    const s = Math.max(spanM, 12);
+    const l = Math.max(lenM, 18);
+    const h = Math.max(eaveM, 5);
+    let pos: [number, number, number];
+    let tgt: [number, number, number];
+    switch (preset) {
+      case 'front':
+        pos = [0, h * 0.62, Math.max(30, l * 0.5 + s * 1.1)];
+        tgt = [0, h * 0.52, 0];
+        break;
+      case 'side':
+        pos = [Math.max(34, s * 0.5 + l * 0.85), h * 0.72, 0];
+        tgt = [0, h * 0.52, 0];
+        break;
+      case 'roof':
+        pos = [0.01, Math.max(42, Math.max(s, l) * 1.35), 0.01];
+        tgt = [0, 0, 0];
+        break;
+      case 'inside':
+        pos = [0, h * 0.42, l * 0.36];
+        tgt = [0, h * 0.55, -l * 0.35];
+        break;
+      case 'knee':
+        pos = [-s * 0.28, h * 0.96, l * 0.5 + 9];
+        tgt = [-s * 0.48, h * 0.95, l * 0.5];
+        break;
+      case 'iso':
+      default:
+        pos = [Math.max(34, l * 0.76), Math.max(18, h * 2.1), Math.max(44, l * 0.95)];
+        tgt = [0, Math.max(5, h * 0.55), 0];
+        break;
+    }
+    camera.position.set(pos[0], pos[1], pos[2]);
     const orbit = controls as unknown as { target?: { set: (x: number, y: number, z: number) => void }; update?: () => void } | null;
     if (orbit?.target) {
-      orbit.target.set(0, 5, 0);
+      orbit.target.set(tgt[0], tgt[1], tgt[2]);
       orbit.update?.();
     } else {
-      camera.lookAt(0, 5, 0);
+      camera.lookAt(tgt[0], tgt[1], tgt[2]);
     }
-  }, [viewResetCounter, camera, controls]);
+  };
+
+  useEffect(() => {
+    applyCamera('iso');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewResetCounter]);
+
+  useEffect(() => {
+    if (camReq.seq > 0) applyCamera(camReq.preset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [camReq]);
 
   return null;
 };
@@ -584,19 +643,26 @@ export const Viewport3D: React.FC = () => {
     setSelectedStationId,
     setActiveTab,
     viewResetCounter,
+    model,
     result,
   } = useAppStore();
   const [shellMode, setShellMode] = useState<ShellMode>('real');
   const [showProps, setShowProps] = useState<boolean>(false);
   const [showWalls, setShowWalls] = useState<boolean>(false);
   const [animateDeflect, setAnimateDeflect] = useState<boolean>(true);
+  const [camReq, setCamReq] = useState<{ preset: CameraPreset; seq: number }>({ preset: 'iso', seq: 0 });
 
   useEffect(() => {
     setShellMode('real');
     setShowProps(false);
     setShowWalls(false);
     setAnimateDeflect(true);
+    setCamReq({ preset: 'iso', seq: 0 });
   }, [viewResetCounter]);
+
+  const spanM = model ? model.geometry.span_mm * 0.001 : 24;
+  const lenM = model ? model.geometry.bay_spacings_mm.reduce((acc, b) => acc + b, 0) * 0.001 : 45;
+  const eaveM = model ? Math.max(model.geometry.eave_height_left_mm, model.geometry.eave_height_right_mm) * 0.001 : 8.5;
 
   const modes: { id: ViewMode; label: string }[] = [
     { id: 'solid', label: 'Solid' },
@@ -615,7 +681,7 @@ export const Viewport3D: React.FC = () => {
           if (showProps) setSelectedObject(null);
         }}
       >
-        <SnapshotBridge viewResetCounter={viewResetCounter} />
+        <SnapshotBridge viewResetCounter={viewResetCounter} camReq={camReq} spanM={spanM} lenM={lenM} eaveM={eaveM} />
         <SceneContent shellMode={shellMode} showProps={showProps} showWalls={showWalls} animateDeflect={animateDeflect} />
       </Canvas>
 
@@ -848,6 +914,24 @@ export const Viewport3D: React.FC = () => {
           }}
         />
       )}
+
+      {/* Compact camera viewpoint switcher */}
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-0.5 bg-slate-900/85 backdrop-blur border border-slate-700/70 rounded-lg px-1 py-1 text-[10px] font-medium shadow-lg">
+        {CAMERA_PRESETS.map((cp) => (
+          <button
+            key={cp.id}
+            onClick={() => setCamReq((prev) => ({ preset: cp.id, seq: prev.seq + 1 }))}
+            title={cp.title}
+            className={`px-2 py-0.5 rounded transition ${
+              camReq.preset === cp.id
+                ? 'bg-sky-500/25 text-sky-300 border border-sky-500/40'
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white border border-transparent'
+            }`}
+          >
+            {cp.label}
+          </button>
+        ))}
+      </div>
 
       {showProps && (
         <div className="absolute bottom-3 right-3 text-[11px] text-slate-400 bg-slate-900/70 px-2.5 py-1 rounded border border-slate-800">
