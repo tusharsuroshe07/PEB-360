@@ -12,13 +12,24 @@ import {
   RefreshCw,
   Save,
   Search,
+  Shield,
   Trash2,
+  User as UserIcon,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
-import { deleteProjectApi, getProjectApi, listProjectsApi, submitReviewApi } from '../api';
+import {
+  deleteProjectApi,
+  getProjectApi,
+  listAdminProjectsApi,
+  listAdminUsersApi,
+  listProjectsApi,
+  submitReviewApi,
+  updateUserRoleApi,
+} from '../api';
 import { useAppStore } from '../store';
-import type { PrimaryCodeId, ReviewLogItem, SavedProjectSummary } from '../types';
+import type { AdminUserSummary, PrimaryCodeId, ReviewLogItem, SavedProjectSummary } from '../types';
 
 interface Props {
   open: boolean;
@@ -103,6 +114,12 @@ export const ProjectsDrawer: React.FC<Props> = ({
   const [reviewNote, setReviewNote] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const isAdmin = (user?.role || '').toLowerCase() === 'admin';
+  const [scope, setScope] = useState<'mine' | 'all' | 'users'>('mine');
+  const [adminProjects, setAdminProjects] = useState<SavedProjectSummary[]>([]);
+  const [adminUsers, setAdminUsers] = useState<AdminUserSummary[]>([]);
+  const [ownerFilter, setOwnerFilter] = useState<string>('all');
+  const [roleBusyId, setRoleBusyId] = useState<number | null>(null);
 
   const openEditDetails = async (projectId: number | null) => {
     setCreating(false);
@@ -134,6 +151,23 @@ export const ProjectsDrawer: React.FC<Props> = ({
       }
     }
   };
+
+  useEffect(() => {
+    setReviewLogs({});
+    setReviewOpenId(null);
+    setReviewNote('');
+    setSearchQuery('');
+    setPendingLoadId(null);
+    setConfirmDeleteId(null);
+    setEditing(false);
+    setEditingProjectId(null);
+    setCreating(false);
+    setScope('mine');
+    setAdminProjects([]);
+    setAdminUsers([]);
+    setOwnerFilter('all');
+    setErr(null);
+  }, [user?.id]);
 
   useEffect(() => {
     if (open) {
@@ -168,16 +202,40 @@ export const ProjectsDrawer: React.FC<Props> = ({
     setNewCode(p.meta.primary_code);
   };
 
-  const refresh = async () => {
+  const refresh = async (overrideOwnerFilter?: string) => {
     setRefreshing(true);
     setErr(null);
     try {
       const list = await listProjectsApi();
       setProjects(list);
+      if (isAdmin) {
+        const filt = overrideOwnerFilter ?? ownerFilter;
+        const [allProj, allUsr] = await Promise.all([
+          listAdminProjectsApi(filt),
+          listAdminUsersApi(),
+        ]);
+        setAdminProjects(allProj);
+        setAdminUsers(allUsr);
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to load projects.');
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const handleToggleRole = async (u: AdminUserSummary) => {
+    const nextRole: 'admin' | 'engineer' = u.role === 'admin' ? 'engineer' : 'admin';
+    setRoleBusyId(u.id);
+    setErr(null);
+    try {
+      await updateUserRoleApi(u.id, nextRole);
+      const allUsr = await listAdminUsersApi();
+      setAdminUsers(allUsr);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed to update role.');
+    } finally {
+      setRoleBusyId(null);
     }
   };
 
@@ -237,6 +295,9 @@ export const ProjectsDrawer: React.FC<Props> = ({
       });
       setSaveName(cleanName);
       setEditing(false);
+      if (isAdmin) {
+        void refresh();
+      }
       if (initialMode === 'edit') {
         onClose();
       }
@@ -278,13 +339,16 @@ export const ProjectsDrawer: React.FC<Props> = ({
     }
   };
 
-  const filteredProjects = projects.filter((p) => {
+  const activeList = scope === 'all' ? adminProjects : projects;
+  const filteredProjects = activeList.filter((p) => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
       p.name.toLowerCase().includes(q) ||
       p.primary_code.toLowerCase().includes(q) ||
-      p.status.toLowerCase().includes(q)
+      p.status.toLowerCase().includes(q) ||
+      (p.owner_name || '').toLowerCase().includes(q) ||
+      (p.owner_email || '').toLowerCase().includes(q)
     );
   });
 
@@ -293,8 +357,7 @@ export const ProjectsDrawer: React.FC<Props> = ({
     setErr(null);
     try {
       await deleteProjectApi(id);
-      const list = await listProjectsApi();
-      setProjects(list);
+      await refresh();
       setConfirmDeleteId(null);
       if (reviewOpenId === id) setReviewOpenId(null);
     } catch (e) {
@@ -327,8 +390,7 @@ export const ProjectsDrawer: React.FC<Props> = ({
       const entry = await submitReviewApi(id, action, reviewNote.trim());
       setReviewLogs((prev) => ({ ...prev, [id]: [entry, ...(prev[id] || [])] }));
       setReviewNote('');
-      const list = await listProjectsApi();
-      setProjects(list);
+      await refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed to submit review.');
     } finally {
@@ -649,8 +711,49 @@ export const ProjectsDrawer: React.FC<Props> = ({
           </form>
         ) : (
           <>
+            {/* Admin Scope Switcher */}
+            {isAdmin && (
+              <div className="px-4 pt-2.5 pb-1 border-b border-slate-800 bg-slate-950/50">
+                <div className="grid grid-cols-3 gap-1 bg-slate-900 border border-slate-800 rounded-lg p-0.5 text-[10.5px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setScope('mine')}
+                    className={`py-1 rounded-md inline-flex items-center justify-center gap-1 transition ${
+                      scope === 'mine' ? 'bg-sky-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    My ({projects.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScope('all');
+                      void refresh();
+                    }}
+                    className={`py-1 rounded-md inline-flex items-center justify-center gap-1 transition ${
+                      scope === 'all' ? 'bg-amber-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Shield className="w-3 h-3" /> All ({adminProjects.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScope('users');
+                      void refresh();
+                    }}
+                    className={`py-1 rounded-md inline-flex items-center justify-center gap-1 transition ${
+                      scope === 'users' ? 'bg-amber-500 text-slate-950 font-semibold' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Users className="w-3 h-3" /> Users ({adminUsers.length})
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Save Bar */}
-            {model && (
+            {model && scope === 'mine' && (
               <div className="px-4 py-3 bg-slate-950/60 border-b border-slate-800 space-y-2">
                 <label className="block text-[10px] uppercase tracking-wider font-semibold text-slate-400">
                   Save Current Workbench Model
@@ -682,29 +785,111 @@ export const ProjectsDrawer: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Saved Projects List */}
+            {/* Users Directory (Admin Only) */}
+            {isAdmin && scope === 'users' ? (
+              <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+                {adminUsers.map((u) => {
+                  const isSelf = u.id === user?.id;
+                  const uIsAdmin = u.role === 'admin';
+                  return (
+                    <div key={u.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold text-white truncate">
+                              {u.full_name || u.email}
+                            </span>
+                            <span
+                              className={`text-[9px] px-1.5 py-0.5 rounded font-semibold uppercase ${
+                                uIsAdmin
+                                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                  : 'bg-slate-800 text-slate-300 border border-slate-700'
+                              }`}
+                            >
+                              {u.role}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">{u.email}</div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">
+                            {u.project_count} project{u.project_count === 1 ? '' : 's'}
+                            {u.last_login_at ? ` · Last login ${fmtDate(u.last_login_at)}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 pt-2 border-t border-slate-800/80">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const filt = String(u.id);
+                            setOwnerFilter(filt);
+                            setScope('all');
+                            void refresh(filt);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-[11px] font-medium"
+                        >
+                          <FolderOpen className="w-3 h-3" /> View Projects
+                        </button>
+                        <div className="flex-1" />
+                        <button
+                          type="button"
+                          disabled={isSelf || roleBusyId === u.id}
+                          onClick={() => void handleToggleRole(u)}
+                          title={isSelf ? 'You cannot remove your own admin role' : undefined}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[10.5px] disabled:opacity-40"
+                        >
+                          <Shield className="w-3 h-3 text-amber-400" />
+                          {uIsAdmin ? 'Set Engineer' : 'Make Admin'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+            /* Saved Projects List */
             <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-              {projects.length > 0 && (
+              {isAdmin && scope === 'all' && (
+                <select
+                  value={ownerFilter}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setOwnerFilter(val);
+                    void refresh(val);
+                  }}
+                  className="w-full bg-slate-950 border border-amber-500/40 rounded px-2.5 py-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-amber-400"
+                >
+                  <option value="all">All Users &amp; Legacy Projects</option>
+                  {adminUsers.map((u) => (
+                    <option key={u.id} value={String(u.id)}>
+                      {u.full_name || u.email} ({u.email}) — {u.project_count}
+                    </option>
+                  ))}
+                  <option value="unassigned">Unassigned / Legacy Projects</option>
+                </select>
+              )}
+              {activeList.length > 0 && (
                 <div className="relative">
                   <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Filter saved projects..."
+                    placeholder={scope === 'all' ? 'Filter by project, user, code...' : 'Filter saved projects...'}
                     className="w-full bg-slate-950 border border-slate-800 rounded pl-8 pr-2.5 py-1.5 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500"
                   />
                 </div>
               )}
-              {projects.length === 0 ? (
+              {activeList.length === 0 ? (
                 <div className="text-center py-8 px-4 border border-dashed border-slate-800 rounded-lg text-slate-400 text-xs space-y-3">
-                  <div>No saved projects yet for this account.</div>
-                  <button
-                    onClick={() => setCreating(true)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Create Your First Project
-                  </button>
+                  <div>{scope === 'all' ? 'No projects found for this filter.' : 'No saved projects yet for this account.'}</div>
+                  {scope === 'mine' && (
+                    <button
+                      onClick={() => setCreating(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Create Your First Project
+                    </button>
+                  )}
                 </div>
               ) : filteredProjects.length === 0 ? (
                 <div className="text-center py-6 text-slate-400 text-xs">
@@ -734,6 +919,14 @@ export const ProjectsDrawer: React.FC<Props> = ({
                               </span>
                             )}
                           </div>
+                          {scope === 'all' && (
+                            <div className="inline-flex items-center gap-1 text-[9.5px] text-amber-300/90 mt-0.5">
+                              <UserIcon className="w-2.5 h-2.5 shrink-0" />
+                              <span className="truncate">
+                                {p.owner_user_id ? `${p.owner_name || p.owner_email} (${p.owner_email})` : 'Unassigned / Legacy'}
+                              </span>
+                            </div>
+                          )}
                           <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
                             {p.primary_code}/{p.load_code} · D/C {p.max_dc.toFixed(3)} · {p.total_steel_mt.toFixed(2)} MT
                           </div>
@@ -883,6 +1076,7 @@ export const ProjectsDrawer: React.FC<Props> = ({
                 })
               )}
             </div>
+            )}
           </>
         )}
       </aside>

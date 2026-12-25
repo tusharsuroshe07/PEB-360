@@ -261,6 +261,48 @@ def change_password(
     }
 
 
+class UpdateUserRoleRequest(BaseModel):
+    role: Literal["admin", "engineer"]
+
+
+@app.get("/api/v1/admin/projects")
+def admin_list_projects(
+    owner_id: str | None = Query(default=None),
+    current_user: dict = Depends(auth.require_admin),
+) -> list[dict]:
+    if owner_id == "unassigned":
+        return db.list_all_projects(unassigned_only=True)
+    if owner_id is not None and owner_id.strip():
+        try:
+            oid = int(owner_id)
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid owner_id.")
+        return db.list_all_projects(owner_user_id=oid)
+    return db.list_all_projects()
+
+
+@app.get("/api/v1/admin/users")
+def admin_list_users(current_user: dict = Depends(auth.require_admin)) -> list[dict]:
+    return db.list_all_users()
+
+
+@app.patch("/api/v1/admin/users/{user_id}/role")
+def admin_update_user_role(
+    user_id: int,
+    req: UpdateUserRoleRequest,
+    current_user: dict = Depends(auth.require_admin),
+) -> dict:
+    if user_id == current_user["id"] and req.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot remove your own admin role.",
+        )
+    updated = db.set_user_role(user_id=user_id, role=req.role)
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    return {"user": auth.public_user_dict(updated)}
+
+
 @app.get("/api/v1/projects")
 def list_projects(current_user: dict = Depends(auth.get_current_user)) -> list[dict]:
     return db.list_projects(owner_user_id=current_user["id"])
@@ -270,23 +312,31 @@ def list_projects(current_user: dict = Depends(auth.get_current_user)) -> list[d
 def save_project(req: SaveProjectRequest, current_user: dict = Depends(auth.get_current_user)) -> dict:
     res = analyze_model(req.model, compute_buckling=False)
     total_mt = (res.full_bom.total_steel_kg if res.full_bom else res.bom.total_primary_weight_kg) / 1000.0
-    return db.save_project(
-        name=req.name,
-        mode=req.mode,
-        primary_code=req.model.meta.primary_code,
-        load_code=req.model.meta.load_code,
-        status=res.status,
-        max_dc=res.max_strength_ratio,
-        total_steel_mt=round(total_mt, 2),
-        model_dict=req.model.model_dump(),
-        owner_user_id=current_user["id"],
-        project_id=req.project_id,
-    )
+    try:
+        return db.save_project(
+            name=req.name,
+            mode=req.mode,
+            primary_code=req.model.meta.primary_code,
+            load_code=req.model.meta.load_code,
+            status=res.status,
+            max_dc=res.max_strength_ratio,
+            total_steel_mt=round(total_mt, 2),
+            model_dict=req.model.model_dump(),
+            owner_user_id=current_user["id"],
+            project_id=req.project_id,
+            allow_all=auth.is_admin(current_user),
+        )
+    except db.ProjectNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
 
 
 @app.get("/api/v1/projects/{project_id}")
 def get_project(project_id: int, current_user: dict = Depends(auth.get_current_user)) -> dict:
-    proj = db.get_project_detail(project_id, owner_user_id=current_user["id"])
+    proj = db.get_project_detail(
+        project_id,
+        owner_user_id=current_user["id"],
+        allow_all=auth.is_admin(current_user),
+    )
     if not proj:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
     return proj
@@ -308,6 +358,7 @@ def update_project_details(
         client=req.client,
         location=req.location,
         engineer=req.engineer,
+        allow_all=auth.is_admin(current_user),
     )
     if not updated:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
@@ -316,7 +367,11 @@ def update_project_details(
 
 @app.delete("/api/v1/projects/{project_id}")
 def delete_project(project_id: int, current_user: dict = Depends(auth.get_current_user)) -> dict:
-    ok = db.delete_project(project_id, owner_user_id=current_user["id"])
+    ok = db.delete_project(
+        project_id,
+        owner_user_id=current_user["id"],
+        allow_all=auth.is_admin(current_user),
+    )
     if not ok:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
     return {"deleted": True}
@@ -335,6 +390,7 @@ def submit_review(
         action=req.action,
         note=req.note,
         reviewer_name=reviewer,
+        allow_all=auth.is_admin(current_user),
     )
     if not log:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")

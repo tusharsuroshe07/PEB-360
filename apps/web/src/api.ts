@@ -1,4 +1,5 @@
 import type {
+  AdminUserSummary,
   AnalysisResult,
   AuthUser,
   CodeMetadata,
@@ -128,6 +129,28 @@ export async function changePasswordApi(current_password: string, new_password: 
 export async function listProjectsApi(): Promise<SavedProjectSummary[]> {
   const res = await fetch(`${BASE}/projects`, { credentials: 'same-origin' });
   return checkRes<SavedProjectSummary[]>(res);
+}
+
+export async function listAdminProjectsApi(ownerFilter?: string): Promise<SavedProjectSummary[]> {
+  const qs = ownerFilter && ownerFilter !== 'all' ? `?owner_id=${encodeURIComponent(ownerFilter)}` : '';
+  const res = await fetch(`${BASE}/admin/projects${qs}`, { credentials: 'same-origin' });
+  return checkRes<SavedProjectSummary[]>(res);
+}
+
+export async function listAdminUsersApi(): Promise<AdminUserSummary[]> {
+  const res = await fetch(`${BASE}/admin/users`, { credentials: 'same-origin' });
+  return checkRes<AdminUserSummary[]>(res);
+}
+
+export async function updateUserRoleApi(userId: number, role: 'admin' | 'engineer'): Promise<AuthUser> {
+  const res = await fetch(`${BASE}/admin/users/${userId}/role`, {
+    method: 'PATCH',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ role }),
+  });
+  const data = await checkRes<AuthResponse>(res);
+  return data.user;
 }
 
 export async function saveProjectApi(

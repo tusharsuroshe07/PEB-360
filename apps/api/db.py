@@ -16,6 +16,10 @@ class DuplicateEmailError(Exception):
     """Raised when registering an email address that already exists."""
 
 
+class ProjectNotFoundError(Exception):
+    """Raised when targeting a project_id that does not exist for the current owner."""
+
+
 def _database_url() -> str:
     return os.getenv("DATABASE_URL", "").strip()
 
@@ -106,6 +110,7 @@ def init_db() -> None:
                     """
                 )
             conn.commit()
+            _promote_env_admins(conn)
             return
 
         conn.executescript(
@@ -171,8 +176,19 @@ def init_db() -> None:
             conn.execute("ALTER TABLE projects ADD COLUMN owner_user_id INTEGER;")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_user_id);")
         conn.commit()
+        _promote_env_admins(conn)
     finally:
         conn.close()
+
+
+def _promote_env_admins(conn) -> None:
+    raw = os.getenv("ADMIN_EMAILS", "").strip()
+    if not raw:
+        return
+    emails = [e.strip().lower() for e in raw.split(",") if e.strip()]
+    for em in emails:
+        conn.execute(_ph("UPDATE users SET role = 'admin' WHERE email = ?"), (em,))
+    conn.commit()
 
 
 # ---- Users & Sessions ----
@@ -363,6 +379,7 @@ def get_session_user(token_hash: str) -> dict[str, Any] | None:
         if row["expires_at"] <= now:
             conn.execute(_ph("DELETE FROM sessions WHERE token_hash = ?"), (token_hash,))
             conn.commit()
+            _promote_env_admins(conn)
             return None
         return dict(row)
     finally:
@@ -396,6 +413,65 @@ def delete_user_sessions(user_id: int, keep_token_hash: str | None = None) -> in
 
 # ---- Owner-scoped Projects & Reviews ----
 
+def list_all_users() -> list[dict[str, Any]]:
+    """Admin-only user directory with project counts (never includes password_hash)."""
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            """
+            SELECT u.id, u.email, u.full_name, u.role, u.created_at, u.last_login_at,
+                   COUNT(p.id) AS project_count
+            FROM users u
+            LEFT JOIN projects p ON p.owner_user_id = u.id
+            GROUP BY u.id
+            ORDER BY u.id ASC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def set_user_role(user_id: int, role: str) -> dict[str, Any] | None:
+    conn = get_conn()
+    try:
+        conn.execute(_ph("UPDATE users SET role = ? WHERE id = ?"), (role, user_id))
+        conn.commit()
+        row = conn.execute(
+            _ph(f"SELECT {_USER_PUBLIC_COLS} FROM users WHERE id = ?"),
+            (user_id,),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def list_all_projects(owner_user_id: int | None = None, unassigned_only: bool = False) -> list[dict[str, Any]]:
+    """Admin-only listing of projects across all users with owner metadata."""
+    conn = get_conn()
+    try:
+        base_sql = """
+            SELECT p.id, p.owner_user_id, p.name, p.mode, p.primary_code, p.load_code,
+                   p.status, p.max_dc, p.total_steel_mt, p.created_at, p.updated_at,
+                   COALESCE(u.full_name, '') AS owner_name,
+                   COALESCE(u.email, '') AS owner_email
+            FROM projects p
+            LEFT JOIN users u ON u.id = p.owner_user_id
+        """
+        if unassigned_only:
+            rows = conn.execute(base_sql + " WHERE p.owner_user_id IS NULL ORDER BY p.updated_at DESC").fetchall()
+        elif owner_user_id is not None:
+            rows = conn.execute(
+                _ph(base_sql + " WHERE p.owner_user_id = ? ORDER BY p.updated_at DESC"),
+                (owner_user_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(base_sql + " ORDER BY p.updated_at DESC").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
 def list_projects(owner_user_id: int) -> list[dict[str, Any]]:
     conn = get_conn()
     try:
@@ -426,34 +502,53 @@ def save_project(
     model_dict: dict[str, Any],
     owner_user_id: int,
     project_id: int | None = None,
+    allow_all: bool = False,
 ) -> dict[str, Any]:
     conn = get_conn()
     now = _now_iso()
     raw = json.dumps(model_dict)
     try:
         if project_id is not None:
-            existing = conn.execute(
-                _ph("SELECT id FROM projects WHERE id = ? AND owner_user_id = ?"),
-                (project_id, owner_user_id),
-            ).fetchone()
-            if existing:
-                conn.execute(
-                    _ph(
-                        """
-                        UPDATE projects
-                        SET name = ?, mode = ?, primary_code = ?, load_code = ?, status = ?,
-                            max_dc = ?, total_steel_mt = ?, model_json = ?, updated_at = ?
-                        WHERE id = ? AND owner_user_id = ?
-                        """
-                    ),
-                    (name, mode, primary_code, load_code, status, max_dc, total_steel_mt, raw, now, project_id, owner_user_id),
-                )
-                conn.commit()
-                row = conn.execute(
-                    _ph("SELECT id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, created_at, updated_at FROM projects WHERE id = ? AND owner_user_id = ?"),
+            if allow_all:
+                existing = conn.execute(
+                    _ph("SELECT id, owner_user_id FROM projects WHERE id = ?"),
+                    (project_id,),
+                ).fetchone()
+            else:
+                existing = conn.execute(
+                    _ph("SELECT id, owner_user_id FROM projects WHERE id = ? AND owner_user_id = ?"),
                     (project_id, owner_user_id),
                 ).fetchone()
-                return dict(row)
+            if not existing:
+                raise ProjectNotFoundError(f"Project {project_id} not found for owner.")
+            # Preserve original owner_user_id when an admin edits another user's project.
+            conn.execute(
+                _ph(
+                    """
+                    UPDATE projects
+                    SET name = ?, mode = ?, primary_code = ?, load_code = ?, status = ?,
+                        max_dc = ?, total_steel_mt = ?, model_json = ?, updated_at = ?
+                    WHERE id = ?
+                    """
+                ),
+                (name, mode, primary_code, load_code, status, max_dc, total_steel_mt, raw, now, project_id),
+            )
+            conn.commit()
+            row = conn.execute(
+                _ph(
+                    """
+                    SELECT p.id, p.owner_user_id, p.name, p.mode, p.primary_code, p.load_code,
+                           p.status, p.max_dc, p.total_steel_mt, p.created_at, p.updated_at,
+                           COALESCE(u.full_name, '') AS owner_name,
+                           COALESCE(u.email, '') AS owner_email
+                    FROM projects p
+                    LEFT JOIN users u ON u.id = p.owner_user_id
+                    WHERE p.id = ?
+                    """
+                ),
+                (project_id,),
+            ).fetchone()
+            return dict(row)
 
         if is_postgres():
             row = conn.execute(
@@ -467,6 +562,7 @@ def save_project(
                 (owner_user_id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, raw, now, now),
             ).fetchone()
             conn.commit()
+            _promote_env_admins(conn)
             return dict(row)
 
         cur = conn.execute(
@@ -486,13 +582,33 @@ def save_project(
         conn.close()
 
 
-def get_project_detail(project_id: int, owner_user_id: int) -> dict[str, Any] | None:
+def get_project_detail(project_id: int, owner_user_id: int, allow_all: bool = False) -> dict[str, Any] | None:
     conn = get_conn()
     try:
-        row = conn.execute(
-            _ph("SELECT * FROM projects WHERE id = ? AND owner_user_id = ?"),
-            (project_id, owner_user_id),
-        ).fetchone()
+        if allow_all:
+            row = conn.execute(
+                _ph(
+                    """
+                    SELECT p.*, COALESCE(u.full_name, '') AS owner_name, COALESCE(u.email, '') AS owner_email
+                    FROM projects p
+                    LEFT JOIN users u ON u.id = p.owner_user_id
+                    WHERE p.id = ?
+                    """
+                ),
+                (project_id,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                _ph(
+                    """
+                    SELECT p.*, COALESCE(u.full_name, '') AS owner_name, COALESCE(u.email, '') AS owner_email
+                    FROM projects p
+                    LEFT JOIN users u ON u.id = p.owner_user_id
+                    WHERE p.id = ? AND p.owner_user_id = ?
+                    """
+                ),
+                (project_id, owner_user_id),
+            ).fetchone()
         if not row:
             return None
         d = dict(row)
@@ -514,16 +630,23 @@ def update_project_details(
     client: str,
     location: str,
     engineer: str,
+    allow_all: bool = False,
 ) -> dict[str, Any] | None:
     """Update project metadata (name, client, location, engineer) without re-running analysis."""
     conn = get_conn()
     now = _now_iso()
     clean_name = name.strip()
     try:
-        row = conn.execute(
-            _ph("SELECT id, model_json FROM projects WHERE id = ? AND owner_user_id = ?"),
-            (project_id, owner_user_id),
-        ).fetchone()
+        if allow_all:
+            row = conn.execute(
+                _ph("SELECT id, model_json FROM projects WHERE id = ?"),
+                (project_id,),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                _ph("SELECT id, model_json FROM projects WHERE id = ? AND owner_user_id = ?"),
+                (project_id, owner_user_id),
+            ).fetchone()
         if not row:
             return None
         model_dict = json.loads(row["model_json"])
@@ -537,21 +660,25 @@ def update_project_details(
                 """
                 UPDATE projects
                 SET name = ?, model_json = ?, updated_at = ?
-                WHERE id = ? AND owner_user_id = ?
+                WHERE id = ?
                 """
             ),
-            (clean_name, json.dumps(model_dict), now, project_id, owner_user_id),
+            (clean_name, json.dumps(model_dict), now, project_id),
         )
         conn.commit()
         updated = conn.execute(
             _ph(
                 """
-                SELECT id, name, mode, primary_code, load_code, status, max_dc, total_steel_mt, created_at, updated_at
-                FROM projects
-                WHERE id = ? AND owner_user_id = ?
+                SELECT p.id, p.owner_user_id, p.name, p.mode, p.primary_code, p.load_code,
+                       p.status, p.max_dc, p.total_steel_mt, p.created_at, p.updated_at,
+                       COALESCE(u.full_name, '') AS owner_name,
+                       COALESCE(u.email, '') AS owner_email
+                FROM projects p
+                LEFT JOIN users u ON u.id = p.owner_user_id
+                WHERE p.id = ?
                 """
             ),
-            (project_id, owner_user_id),
+            (project_id,),
         ).fetchone()
         if not updated:
             return None
@@ -562,13 +689,16 @@ def update_project_details(
         conn.close()
 
 
-def delete_project(project_id: int, owner_user_id: int) -> bool:
+def delete_project(project_id: int, owner_user_id: int, allow_all: bool = False) -> bool:
     conn = get_conn()
     try:
-        cur = conn.execute(
-            _ph("DELETE FROM projects WHERE id = ? AND owner_user_id = ?"),
-            (project_id, owner_user_id),
-        )
+        if allow_all:
+            cur = conn.execute(_ph("DELETE FROM projects WHERE id = ?"), (project_id,))
+        else:
+            cur = conn.execute(
+                _ph("DELETE FROM projects WHERE id = ? AND owner_user_id = ?"),
+                (project_id, owner_user_id),
+            )
         conn.commit()
         return (cur.rowcount or 0) > 0
     finally:
@@ -581,20 +711,24 @@ def add_review_log(
     action: str,
     note: str,
     reviewer_name: str = "Engineer",
+    allow_all: bool = False,
 ) -> dict[str, Any] | None:
     conn = get_conn()
     now = _now_iso()
     try:
-        row = conn.execute(
-            _ph("SELECT id FROM projects WHERE id = ? AND owner_user_id = ?"),
-            (project_id, owner_user_id),
-        ).fetchone()
+        if allow_all:
+            row = conn.execute(_ph("SELECT id FROM projects WHERE id = ?"), (project_id,)).fetchone()
+        else:
+            row = conn.execute(
+                _ph("SELECT id FROM projects WHERE id = ? AND owner_user_id = ?"),
+                (project_id, owner_user_id),
+            ).fetchone()
         if not row:
             return None
         new_status = "APPROVED" if action == "APPROVED" else "REVISE"
         conn.execute(
-            _ph("UPDATE projects SET status = ?, updated_at = ? WHERE id = ? AND owner_user_id = ?"),
-            (new_status, now, project_id, owner_user_id),
+            _ph("UPDATE projects SET status = ?, updated_at = ? WHERE id = ?"),
+            (new_status, now, project_id),
         )
         if is_postgres():
             out = conn.execute(
@@ -608,6 +742,7 @@ def add_review_log(
                 (project_id, reviewer_name, action, note.strip(), now),
             ).fetchone()
             conn.commit()
+            _promote_env_admins(conn)
             return dict(out)
 
         cur = conn.execute(

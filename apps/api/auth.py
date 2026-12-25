@@ -14,7 +14,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import HTTPException, Request, Response, status
+from fastapi import Depends, HTTPException, Request, Response, status
 
 from apps.api import db
 
@@ -221,6 +221,10 @@ def public_user_dict(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def is_admin(user: dict[str, Any] | None) -> bool:
+    return bool(user and str(user.get("role") or "").strip().lower() == "admin")
+
+
 def get_optional_user(request: Request) -> dict[str, Any] | None:
     raw_token = extract_session_token(request)
     if not raw_token:
@@ -242,6 +246,15 @@ def get_current_user(request: Request) -> dict[str, Any]:
             detail="Session expired or invalid. Please sign in again.",
         )
     return user
+
+
+def require_admin(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    if not is_admin(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator access required.",
+        )
+    return current_user
 
 
 class SlidingWindowRateLimiter:

@@ -176,6 +176,19 @@ def test_register_login_session_regeneration_logout_and_isolation(isolated_db: P
             current_user=bob_user,
         )
     assert exc_rev.value.status_code == 404
+    with pytest.raises(HTTPException) as exc_overwrite:
+        api_main.save_project(
+            api_main.SaveProjectRequest(
+                project_id=saved["id"],
+                name="Bob Overwrite",
+                mode="build",
+                model=preset_model,
+            ),
+            current_user=bob_user,
+        )
+    assert exc_overwrite.value.status_code == 404
+    assert api_main.list_projects(current_user=bob_user) == []
+    assert api_main.get_project(saved["id"], current_user=alice_user)["name"] == "Alice Warehouse"
 
     # 8. Logout revokes session row immediately & clears cookie
     r_logout = Response()
@@ -374,6 +387,105 @@ def test_edit_project_details_and_owner_isolation(isolated_db: Path):
     fetched = api_main.get_project(saved["id"], current_user=owner)
     assert fetched["name"] == "Pune Logistics Hub 18x36"
     assert fetched["model"]["meta"]["client"] == "Acme Logistics Pvt. Ltd."
+
+
+def test_admin_can_view_and_edit_all_projects_while_engineers_stay_isolated(isolated_db: Path):
+    # Register 1 admin (promoted server-side) and 2 regular engineers
+    api_main.register(
+        api_main.RegisterRequest(email="admin@example.com", password="Password123!", full_name="Chief Admin"),
+        _make_request(),
+        Response(),
+    )
+    api_main.register(
+        api_main.RegisterRequest(email="eng1@example.com", password="Password123!", full_name="Eng One"),
+        _make_request(),
+        Response(),
+    )
+    api_main.register(
+        api_main.RegisterRequest(email="eng2@example.com", password="Password123!", full_name="Eng Two"),
+        _make_request(),
+        Response(),
+    )
+    admin_row = db.get_user_by_email("admin@example.com")
+    assert admin_row is not None and admin_row["role"] == "engineer"  # never auto-admin on register
+    db.set_user_role(admin_row["id"], "admin")
+
+    ra, r1, r2 = Response(), Response(), Response()
+    api_main.login(api_main.LoginRequest(email="admin@example.com", password="Password123!"), _make_request(), ra)
+    api_main.login(api_main.LoginRequest(email="eng1@example.com", password="Password123!"), _make_request(), r1)
+    api_main.login(api_main.LoginRequest(email="eng2@example.com", password="Password123!"), _make_request(), r2)
+    admin_user = auth.get_current_user(_make_request(cookie_token=_extract_cookie_token(ra)))
+    eng1 = auth.get_current_user(_make_request(cookie_token=_extract_cookie_token(r1)))
+    eng2 = auth.get_current_user(_make_request(cookie_token=_extract_cookie_token(r2)))
+
+    preset = get_presets()["warehouse_18x36"]
+    p1 = api_main.save_project(api_main.SaveProjectRequest(name="Eng1 Plant", mode="build", model=preset), current_user=eng1)
+    p2 = api_main.save_project(api_main.SaveProjectRequest(name="Eng2 Depot", mode="build", model=preset), current_user=eng2)
+
+    # Engineers MUST get 403 on all /admin endpoints (via dependency check)
+    for eng in (eng1, eng2):
+        with pytest.raises(HTTPException) as exc_adm:
+            auth.require_admin(eng)
+        assert exc_adm.value.status_code == 403
+
+    # Engineers only see their own project
+    assert [p["id"] for p in api_main.list_projects(current_user=eng1)] == [p1["id"]]
+    assert [p["id"] for p in api_main.list_projects(current_user=eng2)] == [p2["id"]]
+
+    # Admin sees ALL projects with owner metadata
+    all_projs = api_main.admin_list_projects(owner_id=None, current_user=admin_user)
+    assert {p["id"] for p in all_projs} == {p1["id"], p2["id"]}
+    by_id = {p["id"]: p for p in all_projs}
+    assert by_id[p1["id"]]["owner_email"] == "eng1@example.com"
+    assert by_id[p2["id"]]["owner_email"] == "eng2@example.com"
+
+    # Filter by owner_id
+    only_e1 = api_main.admin_list_projects(owner_id=str(eng1["id"]), current_user=admin_user)
+    assert [p["id"] for p in only_e1] == [p1["id"]]
+
+    # Admin lists users (no password hashes leaked)
+    users = api_main.admin_list_users(current_user=admin_user)
+    assert len(users) == 3
+    assert all("password_hash" not in u for u in users)
+
+    # Admin cannot self-demote
+    with pytest.raises(HTTPException) as exc_self:
+        api_main.admin_update_user_role(
+            admin_user["id"],
+            api_main.UpdateUserRoleRequest(role="engineer"),
+            current_user=admin_user,
+        )
+    assert exc_self.value.status_code == 400
+
+    # Admin can open, edit details, save model (preserving original owner!), review & delete Eng1's project
+    detail = api_main.get_project(p1["id"], current_user=admin_user)
+    assert detail["owner_email"] == "eng1@example.com"
+
+    edited = api_main.update_project_details(
+        p1["id"],
+        api_main.UpdateProjectDetailsRequest(name="Eng1 Plant Rev2", client="Client A", location="Pune", engineer="Chief Admin"),
+        current_user=admin_user,
+    )
+    assert edited["name"] == "Eng1 Plant Rev2"
+    assert edited["owner_user_id"] == eng1["id"]
+
+    resaved = api_main.save_project(
+        api_main.SaveProjectRequest(project_id=p1["id"], name="Eng1 Plant Rev3", mode="build", model=preset),
+        current_user=admin_user,
+    )
+    assert resaved["owner_user_id"] == eng1["id"]  # ownership preserved!
+    assert [p["name"] for p in api_main.list_projects(current_user=eng1)] == ["Eng1 Plant Rev3"]
+
+    rev = api_main.submit_review(
+        p2["id"],
+        api_main.ReviewRequest(action="APPROVED", note="Admin signed off"),
+        current_user=admin_user,
+    )
+    assert rev["action"] == "APPROVED"
+    assert rev["reviewer_name"] == "Chief Admin"
+
+    assert api_main.delete_project(p2["id"], current_user=admin_user) == {"deleted": True}
+    assert api_main.list_projects(current_user=eng2) == []
 
 
 def test_postgres_placeholder_translation(monkeypatch: pytest.MonkeyPatch):

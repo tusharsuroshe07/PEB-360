@@ -640,6 +640,9 @@ export type WorkMode = 'build' | 'check';
 
 export interface SavedProjectSummary {
   id: number;
+  owner_user_id?: number | null;
+  owner_name?: string;
+  owner_email?: string;
   name: string;
   mode: WorkMode;
   primary_code: string;
@@ -649,6 +652,16 @@ export interface SavedProjectSummary {
   total_steel_mt: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface AdminUserSummary {
+  id: number;
+  email: string;
+  full_name: string;
+  role: 'admin' | 'engineer' | string;
+  created_at: string;
+  last_login_at: string | null;
+  project_count: number;
 }
 
 export interface ReviewLogItem {
