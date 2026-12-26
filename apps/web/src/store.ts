@@ -64,6 +64,7 @@ interface AppState {
   viewMode: ViewMode;
   showSecondary: boolean;
   showBracing: boolean;
+  bracingWindDir: 'pos_z' | 'neg_z';
   showLoads: boolean;
   selectedCase: string;
   selectedStationId: string | null;
@@ -102,6 +103,7 @@ interface AppState {
   setViewMode: (mode: ViewMode) => void;
   setShowSecondary: (show: boolean) => void;
   setShowBracing: (show: boolean) => void;
+  setBracingWindDir: (dir: 'pos_z' | 'neg_z') => void;
   setShowLoads: (show: boolean) => void;
   setSelectedCase: (name: string) => void;
   setSelectedStationId: (id: string | null) => void;
@@ -114,6 +116,7 @@ const DEFAULT_VIEW_STATE = {
   viewMode: 'solid' as ViewMode,
   showSecondary: true,
   showBracing: true,
+  bracingWindDir: 'pos_z' as const,
   showLoads: true,
   selectedObject: null,
   activeModalMode: null,
@@ -585,6 +588,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setViewMode: (viewMode) => set({ viewMode }),
   setShowSecondary: (showSecondary) => set({ showSecondary }),
   setShowBracing: (showBracing) => set({ showBracing }),
+  setBracingWindDir: (bracingWindDir) => set({ bracingWindDir }),
   setShowLoads: (showLoads) => set({ showLoads }),
   setSelectedCase: (selectedCase) => set({ selectedCase }),
   setSelectedStationId: (selectedStationId) => {

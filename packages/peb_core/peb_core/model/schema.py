@@ -547,6 +547,14 @@ class BracingMember3D(BaseModel):
     kind: Literal["roof_x_brace", "wall_x_brace", "wind_column", "end_rafter", "eave_strut"]
     start: list[float]  # [x, y, z] in mm
     end: list[float]    # [x, y, z] in mm
+    tension_only: bool = False
+    state: Literal["active", "slack", "compression", "info"] = "info"
+    state_neg_z: Literal["active", "slack", "compression", "info"] = "info"
+    axial_kn: float = 0.0
+    axial_neg_z_kn: float = 0.0
+    dc_ratio: float = 0.0
+    bay_index: int | None = None
+    label: str = ""
 
 
 class LateralSystemResult(BaseModel):
@@ -567,6 +575,15 @@ class LateralSystemResult(BaseModel):
     wind_column_profile: str
     wind_column_ratio: float
     total_lateral_steel_kg: float
+    tension_only_solver: bool = False
+    iterations_pos_z: int = 0
+    iterations_neg_z: int = 0
+    converged: bool = True
+    active_rod_count: int = 0
+    slack_rod_count: int = 0
+    max_bracing_drift_z_mm: float = 0.0
+    base_shear_equilibrium_err_kn: float = 0.0
+    solver_notes: list[str] = Field(default_factory=list)
     members_3d: list[BracingMember3D] = Field(default_factory=list)
     checks: list[CodeCheckItem] = Field(default_factory=list)
 

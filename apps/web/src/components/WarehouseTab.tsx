@@ -14,7 +14,7 @@ const Pill: React.FC<{ status: 'PASS' | 'FAIL' | 'WARN' }> = ({ status }) =>
   );
 
 export const WarehouseTab: React.FC = () => {
-  const { result, model, updateModel, runAnalyze, loading } = useAppStore();
+  const { result, model, updateModel, runAnalyze, loading, bracingWindDir, setBracingWindDir } = useAppStore();
   const [sub, setSub] = useState<'bracing' | 'foundation' | 'full_bom'>('bracing');
 
   if (!result || !model) return null;
@@ -59,68 +59,151 @@ export const WarehouseTab: React.FC = () => {
       </div>
 
       {sub === 'bracing' && lat && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          <div className="lg:col-span-4 bg-slate-950/60 border border-slate-800 rounded p-2.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <Pill status={lat.status} />
-              <span className="text-slate-300">Wt: <b className="font-mono text-sky-300">{lat.total_lateral_steel_kg.toFixed(0)} kg</b></span>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="flex flex-col gap-0.5 text-[10px]">
-                <span className="text-slate-400">Braced Bays</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={6}
-                  value={bCfg.num_braced_bays}
-                  onChange={(e) => updateModel((m) => ({ ...m, bracing_config: { ...bCfg, num_braced_bays: Number(e.target.value) } }))}
-                  className="bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-[11px]"
-                />
-              </label>
-              <label className="flex flex-col gap-0.5 text-[10px]">
-                <span className="text-slate-400">Wind Cols / End</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={9}
-                  value={bCfg.num_wind_columns}
-                  onChange={(e) => updateModel((m) => ({ ...m, bracing_config: { ...bCfg, num_wind_columns: Number(e.target.value) } }))}
-                  className="bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-[11px]"
-                />
-              </label>
-            </div>
-            <div className="text-[10px] text-slate-400 space-y-0.5">
-              <div>Long. Wind (90°): <b className="text-slate-200">{lat.longitudinal_wind_force_kn} kN</b></div>
-              <div>Braced Bays: <b className="text-cyan-300">{lat.braced_bay_indices.map((i) => i + 1).join(', ')}</b></div>
-              <div>3D legend: <span className="text-cyan-400">Cyan=Roof X</span> · <span className="text-rose-400">Rose=Wall X</span> · <span className="text-emerald-400">Green=Wind Col</span></div>
-            </div>
-          </div>
-          <div className="lg:col-span-8 border border-slate-800 rounded overflow-hidden">
-            <table className="w-full">
-              <thead className="bg-slate-800/80 text-slate-300">
-                <tr>
-                  <th className="text-left px-2 py-1.5">Lateral Member</th>
-                  <th className="text-right px-2 py-1.5">Demand</th>
-                  <th className="text-right px-2 py-1.5">Capacity</th>
-                  <th className="text-right px-2 py-1.5">D/C</th>
-                  <th className="text-center px-2 py-1.5">Status</th>
-                  <th className="text-left px-2 py-1.5">Selected Spec</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800">
-                {lat.checks.map((c) => (
-                  <tr key={c.check_name}>
-                    <td className="px-2 py-1.5 font-medium text-slate-200">{c.check_name}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{c.demand} {c.unit}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{c.capacity} {c.unit}</td>
-                    <td className="px-2 py-1.5 text-right font-mono font-semibold">{c.ratio.toFixed(3)}</td>
-                    <td className="px-2 py-1.5 text-center"><Pill status={c.status} /></td>
-                    <td className="px-2 py-1.5 text-slate-400">{c.notes}</td>
-                  </tr>
+        <div className="space-y-3">
+          {lat.tension_only_solver && (
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/70 border border-cyan-500/30 rounded px-3 py-2 text-[10.5px]">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-semibold text-cyan-300">
+                  Tension-Only Solver: {lat.converged ? 'Converged' : 'Check'} ({lat.iterations_pos_z}/{lat.iterations_neg_z} iter)
+                </span>
+                <span className="text-slate-300">
+                  Active: <b className="text-emerald-400 font-mono">{lat.active_rod_count ?? 0}</b> · Slack: <b className="text-slate-400 font-mono">{lat.slack_rod_count ?? 0}</b>
+                </span>
+                <span className="text-slate-300">
+                  Max Z-Drift: <b className="text-sky-300 font-mono">{(lat.max_bracing_drift_z_mm ?? 0).toFixed(2)} mm</b>
+                </span>
+                <span className="text-slate-400">
+                  Eq. Err: <b className="font-mono text-emerald-300">{(lat.base_shear_equilibrium_err_kn ?? 0).toFixed(4)} kN</b>
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                <span className="text-slate-400 mr-1">3D Wind:</span>
+                {(['pos_z', 'neg_z'] as const).map((dir) => (
+                  <button
+                    key={dir}
+                    type="button"
+                    onClick={() => setBracingWindDir(dir)}
+                    className={`px-2 py-0.5 rounded font-mono border transition ${
+                      bracingWindDir === dir
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200 font-semibold'
+                        : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {dir === 'pos_z' ? 'WL+Z' : 'WL-Z'}
+                  </button>
                 ))}
-              </tbody>
-            </table>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <div className="lg:col-span-4 bg-slate-950/60 border border-slate-800 rounded p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <Pill status={lat.status} />
+                <span className="text-slate-300">Wt: <b className="font-mono text-sky-300">{lat.total_lateral_steel_kg.toFixed(0)} kg</b></span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-0.5 text-[10px]">
+                  <span className="text-slate-400">Braced Bays</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={6}
+                    value={bCfg.num_braced_bays}
+                    onChange={(e) => updateModel((m) => ({ ...m, bracing_config: { ...bCfg, num_braced_bays: Number(e.target.value) } }))}
+                    className="bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-[11px]"
+                  />
+                </label>
+                <label className="flex flex-col gap-0.5 text-[10px]">
+                  <span className="text-slate-400">Wind Cols / End</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={9}
+                    value={bCfg.num_wind_columns}
+                    onChange={(e) => updateModel((m) => ({ ...m, bracing_config: { ...bCfg, num_wind_columns: Number(e.target.value) } }))}
+                    className="bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-[11px]"
+                  />
+                </label>
+              </div>
+              <div className="text-[10px] text-slate-400 space-y-0.5">
+                <div>Long. Wind (90°): <b className="text-slate-200">{lat.longitudinal_wind_force_kn} kN</b></div>
+                <div>Braced Bays: <b className="text-cyan-300">{lat.braced_bay_indices.map((i) => i + 1).join(', ')}</b></div>
+                <div>3D: <span className="text-cyan-400">Solid Cyan=Roof Active</span> · <span className="text-rose-400">Solid Rose=Wall Active</span> · <span className="text-slate-400">Dashed=Slack</span></div>
+              </div>
+            </div>
+            <div className="lg:col-span-8 border border-slate-800 rounded overflow-hidden">
+              <table className="w-full">
+                <thead className="bg-slate-800/80 text-slate-300">
+                  <tr>
+                    <th className="text-left px-2 py-1.5">Lateral Member</th>
+                    <th className="text-right px-2 py-1.5">Demand</th>
+                    <th className="text-right px-2 py-1.5">Capacity</th>
+                    <th className="text-right px-2 py-1.5">D/C</th>
+                    <th className="text-center px-2 py-1.5">Status</th>
+                    <th className="text-left px-2 py-1.5">Selected Spec</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {lat.checks.map((c) => (
+                    <tr key={c.check_name}>
+                      <td className="px-2 py-1.5 font-medium text-slate-200">{c.check_name}</td>
+                      <td className="px-2 py-1.5 text-right font-mono">{c.demand} {c.unit}</td>
+                      <td className="px-2 py-1.5 text-right font-mono">{c.capacity} {c.unit}</td>
+                      <td className="px-2 py-1.5 text-right font-mono font-semibold">{c.ratio.toFixed(3)}</td>
+                      <td className="px-2 py-1.5 text-center"><Pill status={c.status} /></td>
+                      <td className="px-2 py-1.5 text-slate-400">{c.notes}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
+
+          {lat.members_3d.some((m) => m.tension_only) && (
+            <div className="border border-slate-800 rounded overflow-x-auto max-h-44 overflow-y-auto">
+              <table className="w-full text-[10.5px]">
+                <thead className="bg-slate-800/80 text-slate-300 sticky top-0">
+                  <tr>
+                    <th className="text-left px-2 py-1">Rod</th>
+                    <th className="text-center px-2 py-1">Bay</th>
+                    <th className="text-center px-2 py-1">State ({bracingWindDir === 'pos_z' ? 'WL+Z' : 'WL-Z'})</th>
+                    <th className="text-right px-2 py-1">WL+Z (kN)</th>
+                    <th className="text-right px-2 py-1">WL-Z (kN)</th>
+                    <th className="text-right px-2 py-1">Peak D/C</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/80">
+                  {lat.members_3d
+                    .filter((m) => m.tension_only)
+                    .map((m, idx) => {
+                      const st = bracingWindDir === 'neg_z' ? (m.state_neg_z ?? m.state) : m.state;
+                      const isSlack = st === 'slack';
+                      return (
+                        <tr key={m.label || idx} className={isSlack ? 'opacity-55' : ''}>
+                          <td className="px-2 py-1 text-slate-200 font-medium">{m.label || `${m.kind} #${idx + 1}`}</td>
+                          <td className="px-2 py-1 text-center font-mono text-slate-400">{(m.bay_index ?? 0) + 1}</td>
+                          <td className="px-2 py-1 text-center">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
+                                isSlack
+                                  ? 'bg-slate-800 text-slate-400 border border-slate-700'
+                                  : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/40'
+                              }`}
+                            >
+                              {isSlack ? 'SLACK' : 'TENSION'}
+                            </span>
+                          </td>
+                          <td className="px-2 py-1 text-right font-mono">{(m.axial_kn ?? 0).toFixed(2)}</td>
+                          <td className="px-2 py-1 text-right font-mono">{(m.axial_neg_z_kn ?? 0).toFixed(2)}</td>
+                          <td className="px-2 py-1 text-right font-mono">{(m.dc_ratio ?? 0).toFixed(3)}</td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 

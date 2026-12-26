@@ -110,6 +110,7 @@ const SceneContent: React.FC<{ shellMode: ShellMode; showProps: boolean; showWal
     viewMode,
     showSecondary,
     showBracing,
+    bracingWindDir,
     showLoads,
     selectedCase,
     selectedStationId,
@@ -468,13 +469,17 @@ const SceneContent: React.FC<{ shellMode: ShellMode; showProps: boolean; showWal
             const p0: [number, number, number] = [bm.start[0] * SCALE, bm.start[1] * SCALE, bm.start[2] * SCALE];
             const p1: [number, number, number] = [bm.end[0] * SCALE, bm.end[1] * SCALE, bm.end[2] * SCALE];
             const len = Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
-            let name = `Lateral Member #${idx + 1}`;
-            let dc: number | undefined;
+            const isTensionRod = Boolean(bm.tension_only);
+            const activeState = bracingWindDir === 'neg_z' ? (bm.state_neg_z ?? bm.state) : bm.state;
+            const activeForceKn = bracingWindDir === 'neg_z' ? (bm.axial_neg_z_kn ?? bm.axial_kn ?? 0) : (bm.axial_kn ?? 0);
+            const isSlack = isTensionRod && activeState === 'slack';
+            let name = bm.label || `Lateral Member #${idx + 1}`;
+            let dc: number | undefined = bm.dc_ratio;
             const latProps: Array<{ label: string; value: string }> = [
               { label: 'Member Length', value: `${len.toFixed(2)} m` },
             ];
             if (bm.kind === 'wind_column' && lat) {
-              name = `Gable Wind Column #${idx + 1}`;
+              name = bm.label || `Gable Wind Column #${idx + 1}`;
               dc = lat.wind_column_ratio;
               latProps.push(
                 { label: 'Profile', value: lat.wind_column_profile },
@@ -482,48 +487,56 @@ const SceneContent: React.FC<{ shellMode: ShellMode; showProps: boolean; showWal
                 { label: '90° Wind Force', value: `${lat.longitudinal_wind_force_kn.toFixed(1)} kN` }
               );
             } else if (bm.kind === 'roof_x_brace' && lat) {
-              name = `Roof X-Bracing Rod #${idx + 1}`;
-              dc = lat.roof_brace_ratio;
+              name = bm.label || `Roof X-Bracing Rod #${idx + 1}`;
+              dc = bm.dc_ratio ?? lat.roof_brace_ratio;
               latProps.push(
+                { label: 'Solver State', value: isSlack ? 'SLACK (Deactivated)' : 'ACTIVE (Tension)' },
+                { label: `Axial (${bracingWindDir === 'neg_z' ? 'WL-Z' : 'WL+Z'})`, value: `${activeForceKn.toFixed(2)} kN` },
+                { label: 'Axial (+Z / -Z)', value: `${(bm.axial_kn ?? 0).toFixed(1)} / ${(bm.axial_neg_z_kn ?? 0).toFixed(1)} kN` },
                 { label: 'Rod Diameter', value: `Ø${lat.roof_brace_rod_dia_mm.toFixed(0)} mm (tension-only)` },
-                { label: 'Demand / Cap.', value: `${lat.roof_brace_demand_kn.toFixed(1)} / ${lat.roof_brace_capacity_kn.toFixed(1)} kN` }
+                { label: 'Capacity', value: `${lat.roof_brace_capacity_kn.toFixed(1)} kN` }
               );
             } else if (bm.kind === 'wall_x_brace' && lat) {
-              name = `Wall X-Bracing Rod #${idx + 1}`;
-              dc = lat.wall_brace_ratio;
+              name = bm.label || `Wall X-Bracing Rod #${idx + 1}`;
+              dc = bm.dc_ratio ?? lat.wall_brace_ratio;
               latProps.push(
+                { label: 'Solver State', value: isSlack ? 'SLACK (Deactivated)' : 'ACTIVE (Tension)' },
+                { label: `Axial (${bracingWindDir === 'neg_z' ? 'WL-Z' : 'WL+Z'})`, value: `${activeForceKn.toFixed(2)} kN` },
+                { label: 'Axial (+Z / -Z)', value: `${(bm.axial_kn ?? 0).toFixed(1)} / ${(bm.axial_neg_z_kn ?? 0).toFixed(1)} kN` },
                 { label: 'Rod Diameter', value: `Ø${lat.wall_brace_rod_dia_mm.toFixed(0)} mm (tension-only)` },
-                { label: 'Demand / Cap.', value: `${lat.wall_brace_demand_kn.toFixed(1)} / ${lat.wall_brace_capacity_kn.toFixed(1)} kN` }
+                { label: 'Capacity', value: `${lat.wall_brace_capacity_kn.toFixed(1)} kN` }
               );
             } else if (bm.kind === 'eave_strut' && lat) {
-              name = `Braced Eave Strut #${idx + 1}`;
+              name = bm.label || `Braced Eave Strut #${idx + 1}`;
               dc = lat.eave_strut_ratio;
               latProps.push({ label: 'Profile', value: lat.eave_strut_profile });
             } else if (bm.kind === 'end_rafter') {
-              name = `Gable End Rafter #${idx + 1}`;
+              name = bm.label || `Gable End Rafter #${idx + 1}`;
             }
-            const status = dc !== undefined ? (dc <= 1.0 ? 'PASS' : 'FAIL') : 'INFO';
+            const status = isSlack ? 'INFO' : dc !== undefined ? (dc <= 1.0 ? 'PASS' : 'FAIL') : 'INFO';
+            const lineColor = isSlack
+              ? '#64748b'
+              : bm.kind === 'wind_column'
+                ? '#10b981'
+                : bm.kind === 'roof_x_brace'
+                  ? '#22d3ee'
+                  : '#f43f5e';
             return (
               <ClickableLineMember
                 key={brId}
                 start={p0}
                 end={p1}
-                color={
-                  bm.kind === 'wind_column'
-                    ? '#10b981'
-                    : bm.kind === 'roof_x_brace'
-                      ? '#22d3ee'
-                      : '#f43f5e'
-                }
-                lineWidth={bm.kind === 'wind_column' ? 2.6 : 1.6}
-                opacity={0.9}
+                color={lineColor}
+                lineWidth={bm.kind === 'wind_column' ? 2.6 : isSlack ? 1.1 : 2.5}
+                opacity={isSlack ? 0.45 : 0.96}
+                dashed={isSlack}
                 hitRadius={bm.kind === 'wind_column' ? 0.14 : 0.11}
                 selected={showProps && selectedObject?.id === brId}
                 onClick={() =>
                   handleSelect({
                     id: brId,
                     name,
-                    category: 'Lateral Stability System',
+                    category: isSlack ? 'Tension-Only Rod (Slack)' : 'Lateral Stability System',
                     status,
                     dc,
                     jumpTab: 'warehouse',
@@ -634,6 +647,8 @@ export const Viewport3D: React.FC = () => {
     setShowSecondary,
     showBracing,
     setShowBracing,
+    bracingWindDir,
+    setBracingWindDir,
     showLoads,
     setShowLoads,
     selectedCase,
@@ -762,6 +777,15 @@ export const Viewport3D: React.FC = () => {
           >
             Bracing
           </button>
+          {showBracing && (
+            <button
+              onClick={() => setBracingWindDir(bracingWindDir === 'pos_z' ? 'neg_z' : 'pos_z')}
+              title="Toggle longitudinal wind direction (+Z / -Z) to inspect active vs slack tension-only X-bracing rods"
+              className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 border border-cyan-500/40 text-cyan-300 font-mono hover:bg-slate-700"
+            >
+              {bracingWindDir === 'pos_z' ? 'WL+Z' : 'WL-Z'}
+            </button>
+          )}
           <button
             onClick={() => setShowLoads(!showLoads)}
             className={`text-xs px-2 py-0.5 rounded ${showLoads ? 'bg-slate-700 text-amber-300' : 'text-slate-400'}`}

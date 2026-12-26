@@ -12,6 +12,7 @@ from ..model.schema import (
     ProjectModel,
     WindSummary,
 )
+from .tension_bracing_solver import solve_tension_only_bracing
 
 # Standard round tension rod diameters (mm)
 ROD_DIAMETERS_MM: list[int] = [12, 16, 20, 22, 25, 28, 32, 36]
@@ -86,41 +87,79 @@ def design_lateral_system(
     net_cp = 1.0  # windward +0.7 + leeward -0.3
     f_long_kn = lf * pd_kpa * net_cp * end_area_m2
 
-    # Force per braced side wall (half on left wall, half on right wall) divided by braced bays
-    # Roof diaphragm transfers upper half of end-wall wind to eaves -> roof X-bracing
-    f_wall_line_kn = 0.5 * f_long_kn / max(len(braced_bays), 1)
+    # Force baseline & iterative tension-only 3D longitudinal bracing solve
     bay_len_typ = g.bay_spacings_mm[braced_bays[0]]
     wall_h_avg = 0.5 * (h_l + h_r)
-
-    # Diagonal angles (tension-only X-brace: single diagonal takes full shear)
     wall_diag_len = math.hypot(bay_len_typ, wall_h_avg)
-    wall_cos = bay_len_typ / wall_diag_len
-    t_wall_n = (f_wall_line_kn * 1000.0) / max(wall_cos, 0.2)
-
     roof_half_slope = math.hypot(ridge_x, ridge_y - h_l)
     roof_diag_len = math.hypot(bay_len_typ, roof_half_slope * 0.5)
-    roof_cos = bay_len_typ / roof_diag_len
-    t_roof_n = (0.65 * f_wall_line_kn * 1000.0) / max(roof_cos, 0.2)
 
     gm0 = model.meta.steel_grade.gamma_m0
+    e_mpa = model.meta.steel_grade.e_mpa
+
+    def _rod_area(dia_mm: int) -> float:
+        return math.pi * (dia_mm ** 2) * 0.25
+
+    def _pick_eave_strut(comp_n: float) -> tuple[str, float, float, float]:
+        picked = (EAVE_STRUTS[-1][0], EAVE_STRUTS[-1][1], EAVE_STRUTS[-1][3], 1.5)
+        for name, area, r_mm, wt_m in EAVE_STRUTS:
+            kl_r = bay_len_typ / r_mm
+            fcc = (math.pi ** 2) * e_mpa / (kl_r ** 2)
+            lam = math.sqrt(cfg.rod_fy_mpa / fcc)
+            phi = 0.5 * (1.0 + 0.34 * (lam - 0.2) + lam * lam)
+            chi = min(1.0, 1.0 / (phi + math.sqrt(max(phi * phi - lam * lam, 1e-12))))
+            cap = chi * area * cfg.rod_fy_mpa / gm0
+            rat = comp_n / max(cap, 1e-6)
+            picked = (name, area, wt_m, rat)
+            if rat <= 0.95:
+                break
+        return picked
+
+    # Pass 1: solve with nominal rod/strut stiffness to obtain exact tension-only force distribution
+    tb_pass1 = solve_tension_only_bracing(
+        span_mm=span,
+        h_left_mm=h_l,
+        h_right_mm=h_r,
+        ridge_x_mm=ridge_x,
+        ridge_y_mm=ridge_y,
+        z_positions_mm=z_list,
+        braced_bays=braced_bays,
+        total_long_wind_kn=f_long_kn,
+        e_mpa=e_mpa,
+        roof_rod_area_mm2=_rod_area(20),
+        wall_rod_area_mm2=_rod_area(22),
+        eave_strut_area_mm2=EAVE_STRUTS[2][1],
+    )
+
+    t_roof_n = max(tb_pass1.max_roof_tension_n, 1e-3)
+    t_wall_n = max(tb_pass1.max_wall_tension_n, 1e-3)
+    eave_comp_n = max(tb_pass1.max_eave_compression_n, 0.25 * f_long_kn * 1000.0)
+
     roof_dia, roof_cap_n, roof_rat = _pick_tension_rod(t_roof_n, cfg.rod_fy_mpa, gm0)
     wall_dia, wall_cap_n, wall_rat = _pick_tension_rod(t_wall_n, cfg.rod_fy_mpa, gm0)
+    eave_name, eave_area_mm2, eave_wt_m, eave_rat = _pick_eave_strut(eave_comp_n)
 
-    # Eave strut compression check (carries longitudinal drag force over typical bay length)
-    eave_comp_n = 0.5 * f_long_kn * 1000.0
-    e_mpa = model.meta.steel_grade.e_mpa
-    eave_name, eave_wt_m, eave_rat = EAVE_STRUTS[-1][0], EAVE_STRUTS[-1][3], 1.5
-    for name, area, r_mm, wt_m in EAVE_STRUTS:
-        kl_r = bay_len_typ / r_mm
-        fcc = (math.pi ** 2) * e_mpa / (kl_r ** 2)
-        lam = math.sqrt(cfg.rod_fy_mpa / fcc)
-        phi = 0.5 * (1.0 + 0.34 * (lam - 0.2) + lam * lam)
-        chi = min(1.0, 1.0 / (phi + math.sqrt(max(phi * phi - lam * lam, 1e-12))))
-        cap = chi * area * cfg.rod_fy_mpa / gm0
-        rat = eave_comp_n / max(cap, 1e-6)
-        eave_name, eave_wt_m, eave_rat = name, wt_m, rat
-        if rat <= 0.95:
-            break
+    # Pass 2: re-solve with final selected member areas for exact stiffness, drift & equilibrium
+    tb_final = solve_tension_only_bracing(
+        span_mm=span,
+        h_left_mm=h_l,
+        h_right_mm=h_r,
+        ridge_x_mm=ridge_x,
+        ridge_y_mm=ridge_y,
+        z_positions_mm=z_list,
+        braced_bays=braced_bays,
+        total_long_wind_kn=f_long_kn,
+        e_mpa=e_mpa,
+        roof_rod_area_mm2=_rod_area(roof_dia),
+        wall_rod_area_mm2=_rod_area(wall_dia),
+        eave_strut_area_mm2=eave_area_mm2,
+    )
+    t_roof_n = max(tb_final.max_roof_tension_n, 0.0)
+    t_wall_n = max(tb_final.max_wall_tension_n, 0.0)
+    eave_comp_n = max(tb_final.max_eave_compression_n, 0.0)
+    roof_rat = t_roof_n / max(roof_cap_n, 1e-6)
+    wall_rat = t_wall_n / max(wall_cap_n, 1e-6)
+    eave_name, _, eave_wt_m, eave_rat = _pick_eave_strut(max(eave_comp_n, 1e-3))
 
     # Gable end-wall wind columns (simply supported between floor & roof rafter)
     n_wc = cfg.num_wind_columns
@@ -137,22 +176,32 @@ def design_lateral_system(
         if rat <= 0.95:
             break
 
-    # Build 3D line geometry for Three.js viewport rendering
+    # Build 3D line geometry for Three.js viewport rendering (with live active/slack tension-only states!)
     members_3d: list[BracingMember3D] = []
-    # Braced bays: roof X-bracing (left & right slopes) + wall X-bracing (left & right walls)
-    for b_idx in braced_bays:
-        z0 = z_list[b_idx]
-        z1 = z_list[b_idx + 1]
-        # Side walls
-        members_3d.append(BracingMember3D(kind="wall_x_brace", start=[0.0, 0.0, z0], end=[0.0, h_l, z1]))
-        members_3d.append(BracingMember3D(kind="wall_x_brace", start=[0.0, h_l, z0], end=[0.0, 0.0, z1]))
-        members_3d.append(BracingMember3D(kind="wall_x_brace", start=[span, 0.0, z0], end=[span, h_r, z1]))
-        members_3d.append(BracingMember3D(kind="wall_x_brace", start=[span, h_r, z0], end=[span, 0.0, z1]))
-        # Roof slopes (2 panels per slope)
-        members_3d.append(BracingMember3D(kind="roof_x_brace", start=[0.0, h_l, z0], end=[ridge_x, ridge_y, z1]))
-        members_3d.append(BracingMember3D(kind="roof_x_brace", start=[ridge_x, ridge_y, z0], end=[0.0, h_l, z1]))
-        members_3d.append(BracingMember3D(kind="roof_x_brace", start=[span, h_r, z0], end=[ridge_x, ridge_y, z1]))
-        members_3d.append(BracingMember3D(kind="roof_x_brace", start=[ridge_x, ridge_y, z0], end=[span, h_r, z1]))
+    for am in tb_final.members:
+        if am.kind not in ("roof_x_brace", "wall_x_brace"):
+            continue
+        f_pos_kn = tb_final.pos_z.member_forces_n.get(am.id, 0.0) / 1000.0
+        f_neg_kn = tb_final.neg_z.member_forces_n.get(am.id, 0.0) / 1000.0
+        st_pos = tb_final.pos_z.member_states.get(am.id, "info")
+        st_neg = tb_final.neg_z.member_states.get(am.id, "info")
+        cap_kn = (roof_cap_n if am.kind == "roof_x_brace" else wall_cap_n) / 1000.0
+        peak_kn = max(abs(f_pos_kn) if st_pos == "active" else 0.0, abs(f_neg_kn) if st_neg == "active" else 0.0)
+        members_3d.append(
+            BracingMember3D(
+                kind=am.kind,
+                start=list(am.start_mm),
+                end=list(am.end_mm),
+                tension_only=True,
+                state=st_pos,
+                state_neg_z=st_neg,
+                axial_kn=round(f_pos_kn, 2),
+                axial_neg_z_kn=round(f_neg_kn, 2),
+                dc_ratio=round(peak_kn / max(cap_kn, 1e-6), 4),
+                bay_index=am.bay_index,
+                label=am.label,
+            )
+        )
 
     # Gable end-wall wind columns (both ends: z = 0 and z = z_max)
     total_wc_len_m = 0.0
@@ -163,7 +212,15 @@ def design_lateral_system(
                 wy = h_l + (ridge_y - h_l) * (wx / ridge_x)
             else:
                 wy = h_r + (ridge_y - h_r) * ((span - wx) / (span - ridge_x))
-            members_3d.append(BracingMember3D(kind="wind_column", start=[wx, 0.0, z_end], end=[wx, wy, z_end]))
+            members_3d.append(
+                BracingMember3D(
+                    kind="wind_column",
+                    start=[wx, 0.0, z_end],
+                    end=[wx, wy, z_end],
+                    label=f"Wind Col ({'Front' if z_end == 0.0 else 'Rear'})",
+                    dc_ratio=round(wc_rat, 4),
+                )
+            )
             total_wc_len_m += wy / 1000.0
 
     # Eave strut steel (2 sides along total building length)
@@ -240,6 +297,15 @@ def design_lateral_system(
         wind_column_profile=wc_name,
         wind_column_ratio=round(wc_rat, 4),
         total_lateral_steel_kg=round(total_lateral_kg, 1),
+        tension_only_solver=True,
+        iterations_pos_z=tb_final.pos_z.iterations,
+        iterations_neg_z=tb_final.neg_z.iterations,
+        converged=bool(tb_final.pos_z.converged and tb_final.neg_z.converged),
+        active_rod_count=tb_final.active_rod_count_pos_z,
+        slack_rod_count=tb_final.slack_rod_count_pos_z,
+        max_bracing_drift_z_mm=round(max(tb_final.pos_z.max_abs_disp_mm, tb_final.neg_z.max_abs_disp_mm), 3),
+        base_shear_equilibrium_err_kn=round(max(tb_final.pos_z.equilibrium_err_kn, tb_final.neg_z.equilibrium_err_kn), 6),
+        solver_notes=tb_final.notes,
         members_3d=members_3d,
         checks=checks,
     )

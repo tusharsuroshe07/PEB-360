@@ -262,6 +262,14 @@ export interface BracingMember3D {
   kind: 'roof_x_brace' | 'wall_x_brace' | 'wind_column' | 'end_rafter' | 'eave_strut';
   start: [number, number, number];
   end: [number, number, number];
+  tension_only?: boolean;
+  state?: 'active' | 'slack' | 'compression' | 'info';
+  state_neg_z?: 'active' | 'slack' | 'compression' | 'info';
+  axial_kn?: number;
+  axial_neg_z_kn?: number;
+  dc_ratio?: number;
+  bay_index?: number | null;
+  label?: string;
 }
 
 export interface LateralSystemResult {
@@ -282,6 +290,15 @@ export interface LateralSystemResult {
   wind_column_profile: string;
   wind_column_ratio: number;
   total_lateral_steel_kg: number;
+  tension_only_solver?: boolean;
+  iterations_pos_z?: number;
+  iterations_neg_z?: number;
+  converged?: boolean;
+  active_rod_count?: number;
+  slack_rod_count?: number;
+  max_bracing_drift_z_mm?: number;
+  base_shear_equilibrium_err_kn?: number;
+  solver_notes?: string[];
   members_3d: BracingMember3D[];
   checks: CodeCheckItem[];
 }
